@@ -1,6 +1,15 @@
 # Module 17: Query Profile
 
-> Visualize and analyze query execution profiles.
+> Inspect query plans and what a query did.
+
+> **Implementation status.** On LakeSpace, a query's plan comes from
+> `EXPLAIN` and its execution figures from the gateway's query inspector
+> (`SHOW QUERIES`, `DESCRIBE QUERY`)
+> ([DDL grammar](architecture/native-engine/grammar/ddl.md), sections 7 and 9).
+> StarRocks query profiles (`ANALYZE PROFILE`, the FE `/api/profile` endpoint,
+> `EXPLAIN VERBOSE`, `information_schema.be_metrics`, fragment, exchange and
+> tablet statistics) were removed with StarRocks at the W5 cutover. There is
+> no operator-level profile graph.
 
 ---
 
@@ -9,110 +18,62 @@
 ### EXPLAIN
 
 ```sql
--- Standard EXPLAIN
-EXPLAIN SELECT * FROM orders WHERE dt > '2026-01-01';
-
--- Verbose EXPLAIN
-EXPLAIN VERBOSE SELECT ...;
-
--- Logical EXPLAIN
+-- Logical plan of a query
+EXPLAIN SELECT * FROM orders WHERE order_date > '2026-01-01';
 EXPLAIN LOGICAL SELECT ...;
-
--- EXPLAIN ANALYZE (after execution)
-EXPLAIN ANALYZE SELECT ...;
-
--- EXPLAIN for INSERT (v4.1)
-EXPLAIN INSERT INTO t SELECT * FROM s;
-
--- EXPLAIN for query queue (v4.1)
-EXPLAIN ANALYZE SELECT ...;  -- shows queue time
 ```
 
-### Query Profile
+- `EXPLAIN` returns `plan_type` and `plan` rows: the optimized logical plan
+  (`logical_plan`), then a `lakespace_policy` row for each table whose row
+  access or masking policy applies to the active role. Policy expressions and
+  secrets are left out.
+- `EXPLAIN` authorizes the query as running it would, and needs the same
+  privileges.
+- Served for queries only. `EXPLAIN PHYSICAL` and `EXPLAIN DISTRIBUTED`
+  (*explain shows logical plans only*), `EXPLAIN ANALYZE` (*explain analyze is
+  not served yet*) and `EXPLAIN` of `INSERT`, DDL or other statements are
+  `LAKESPACE_FEATURE_UNSUPPORTED`, so an `EXPLAIN` never writes.
+
+### Query inspector
 
 ```sql
--- Get profile by query ID
--- Via HTTP: GET /api/profile?query_id={query_id}
--- Via SQL: ANALYZE PROFILE FOR <query_id>
-
--- last_query_id in ANALYZE PROFILE (v4.1)
-ANALYZE PROFILE FOR <query_id>;
-ANALYZE PROFILE FOR LAST;  -- last query in session
+SHOW QUERIES;                    -- your own statements, newest first
+SHOW QUERIES IN USER analyst;    -- another user (ACCOUNTADMIN)
+SHOW QUERIES IN ACCOUNT;         -- everyone (ACCOUNTADMIN)
+DESCRIBE QUERY '<query_id>';
+CANCEL QUERY '<query_id>';
 ```
+
+`SHOW QUERIES` columns: `query_id`, `user_name`, `role_name`, `pool`, `kind`
+(`read` or `write`), `state` (`running`, `succeeded`, `failed`, `cancelled`,
+`interrupted`), `error_code`, `reason`, `started_at`, `finished_at`,
+`rows_scanned`, `bytes_read`, `estimated_rows`, `peak_memory_bytes`,
+`cpu_time_ms` and `rows_produced`. It never returns a statement's text.
+
+- The counts are final once a query ended, and show progress while it runs on
+  the gateway instance asked (for example "2 of about 5 rows scanned").
+- `DESCRIBE QUERY` returns the same columns for one statement plus
+  `function_calls`: the rows each user SQL function or AI function was
+  evaluated for, such as `{"sales.public.net_price":120}`.
+- `CANCEL QUERY` stops your own statement from any of your sessions, or any
+  statement under `ACCOUNTADMIN` (audited). An unknown or finished ID is
+  `LAKESPACE_OBJECT_NOT_FOUND`.
+- These statements run beside the workload pool, so they work while the pool
+  is full.
 
 ---
 
-## Profile Visualization
+## Query History
 
-### Execution Graph
+**Monitor → Queries** collects SQL activity in four tabs:
 
-```
-┌─ Query Profile: abc-123 ────────────────────────────────┐
-│                                                          │
-│  Execution Time: 2.3s                                    │
-│  Total: 1,420 rows scanned → 520 rows returned           │
-│                                                          │
-│  ┌─────────────────────────────────────┐                │
-│  │         AGGREGATE (Final)           │                │
-│  │         Time: 0.01s                 │                │
-│  │         Rows: 1                     │                │
-│  └──────────────┬──────────────────────┘                │
-│                 │                                         │
-│  ┌──────────────▼──────────────────────┐                │
-│  │         EXCHANGE (Gather)           │                │
-│  │         Time: 0.02s                 │                │
-│  │         Rows: 2                     │                │
-│  └──────────────┬──────────────────────┘                │
-│                 │                                         │
-│  ┌──────────────▼──────────────────────┐                │
-│  │         AGGREGATE (Update)          │                │
-│  │         Time: 0.05s                 │                │
-│  │         Rows: 2                     │                │
-│  └──────────────┬──────────────────────┘                │
-│                 │                                         │
-│  ┌──────────────▼──────────────────────┐                │
-│  │         SCAN (orders)               │                │
-│  │         Time: 2.1s                  │                │
-│  │         Rows: 1,420                 │                │
-│  │         Predicates: dt > '2026-01-01' │             │
-│  │         Partitions: 3/12            │                │
-│  │         Tablets: 15/48              │                │
-│  └─────────────────────────────────────┘                │
-│                                                          │
-│  ── Operators ──                                         │
-│  [AGG] 0.01s  1 row     █████                          │
-│  [EXC] 0.02s  2 rows    ██████                         │
-│  [AGG] 0.05s  2 rows    ███████                        │
-│  [SCN] 2.1s   1,420 rows █████████████████████████████  │
-└──────────────────────────────────────────────────────────┘
-```
+| Tab | What it shows |
+|-----|---------------|
+| **Running now** | Statements running now, refreshed every 5 seconds; open one to see its SQL or stop it |
+| **History** | Statements that ran through LakeSpace, newest first, with user, database, status, duration and rows; filter, export to CSV, copy the query ID |
+| **Cost** | Query counts, errors, slow queries, and per-query duration, **CPU time** and rows |
+| **Autopilot** | Queries that became slower than usual, with suggested and tested improvements |
 
-### Built-in UI Functions (v4.1)
-
-```sql
--- Format query
-SELECT query_id(), format_sql(query);
-
--- Analyze profile
-ANALYZE PROFILE FOR <query_id>;
-
--- Built-in UI functions for profile analysis
-SELECT * FROM information_schema.be_metrics;
-```
-
----
-
-## Query History with Profiles
-
-```
-┌─ Query History ─────────────────────────────────────────┐
-│                                                          │
-│  Query ID    User    Status  Time   Rows   Profile      │
-│  abc-123     admin   ✅     2.3s   520    [View]       │
-│  def-456     analyst ✅     0.8s   1,200  [View]       │
-│  ghi-789     etl     ❌     —      —      [View]       │
-│  jkl-012     admin   ✅     45.2s  1.2M   [View]       │
-└──────────────────────────────────────────────────────────┘
-
-Click [View] → Opens profile visualization for that query.
-```
+**CPU time** is the time the engine spent computing, summed over its
+parallel work, so it can be longer than the duration. Use the query ID from
+**History** with `DESCRIBE QUERY` for the full figures.

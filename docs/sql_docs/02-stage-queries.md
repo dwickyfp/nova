@@ -1,218 +1,141 @@
-# 02 — Stage Queries (`@stage` dialect)
+# 02 — Stage Queries (`@stage`)
 
-> `@stage_name[.path][/][.file.ext]` is LakeSpace's file-access abstraction. The user writes a stage reference; LakeSpace rewrites it to a StarRocks `FILES()` call with the real path, the detected format, and injected credentials.
+> `@stage[/path]` is LakeSpace's file-access abstraction. A stage is a governed schema object in the LakeSpace engine; the gateway checks the caller's privilege on it, issues a storage key for that one stage, and reads or writes its files. Users never see a bucket, endpoint or credential.
 
-Sources: `backend/app/modules/query/dialect/parser.py`, `translator.py`, `detector.py`, `injector.py`.
+Sources: `engine/crates/lakespace-sql/src/parser/` (`parse_stage_ref`, `rewrite_stage_reads`),
+`engine/crates/lakespace-sql/src/plan/` (`stages.rs`, `stage_reads.rs`, `copy.rs`, `unload.rs`, `loads.rs`),
+`engine/crates/lakespace-gateway/src/stage_vending.rs`, `backend/app/modules/stages/gateway.py`.
+Normative grammar: [Stage, stream, task and dynamic table grammar](../architecture/native-engine/grammar/pipelines.md) §1–2.
 
 ---
 
 ## Concept
 
-A **stage** is a named pointer to a storage location, stored in `LAKESPACE_SYSTEM.CONFIG_STAGES` (`name`, `database_name`, `schema_name`, `storage_connection`, `base_prefix`). The user never sees the bucket, endpoint, or credentials — only the stage name. This is the storage-agnostic rule from `AGENTS.md`.
+A **stage** is an object of a schema, in the same name space as its tables:
 
+```sql
+CREATE STAGE sales.public.landing
+  PATH = 'orders'
+  FORMAT = (TYPE = CSV HEADER = TRUE);
 ```
-@stage1.data.csv
-   │  stage name: stage1
-   │  path parts: ['data']      (the last dotted part 'csv' is a known file extension)
-   │  file name:  data.csv
-   ▼
-FILES('path'='s3://bucket/db/schema/stage1/data.csv', 'format'='csv', creds…)
-```
+
+- Without `CONNECTION` it is a LakeSpace-managed (internal) stage whose files live
+  below the lake's stage folder. `PATH` names folders below the stage; storage
+  addresses, `.`, `..` and empty folders are refused (`LAKESPACE_INVALID_PROPERTY`).
+- `CREATE STAGE s CONNECTION = c [PATH = '...']` is an **external** stage over an
+  `S3` account connection. It is read-only.
+- `SHOW STAGES` and `DESCRIBE STAGE` never return a storage location.
+- Creating a stage needs `CREATE STAGE` on the schema; the creating role owns it.
+  `USAGE`, `READ` or `WRITE` lets a role see a stage; a role with none of them gets
+  `LAKESPACE_OBJECT_NOT_FOUND`, the same answer as for a stage that does not exist.
+
+The Stage Manager page runs the same statements (`SHOW STAGES`, stage DDL, `LIST`,
+`REMOVE`, `PUT`) in the caller's own gateway session (`backend/app/modules/stages/gateway.py`).
 
 ---
 
 ## Syntax
 
 ```
-@name                          bare stage — names the prefix itself
-@name/                         directory form (trailing slash)
-@name.path.file.ext            file form — last dotted part is a known extension
-@name.folder.file.ext          nested file form
-@silver.stage1.folder.file.parquet
+@name                    the stage (its PATH, or the whole stage)
+@name/                   the same, written as a folder
+@name/folder/            every file below a folder
+@name/folder/file.csv    one file
+@schema.name/...         a stage in another schema of the current database
+@db.schema.name/...      a fully qualified stage
 ```
 
-- `name` starts with a letter or underscore and may contain letters, digits, underscores, and hyphens.
-- The path may mix `.` and `/` separators, contain letters, digits, underscores, and hyphens, and include `*`
-  globs, either as a whole segment (`@name.*.csv`) or inside one (`@name.sales_*.csv`, `@name/2024/q*.parquet`).
-  The parts of a partial segment must touch: `@name.sales_ *.csv` is not one path.
-- Write a glob that starts a segment after a `.` (`@name.*.csv`, `@name/folder.*.csv`), not after a `/`. In SQL
-  `/*` opens a block comment: the `mysql` CLI strips `@name/*.csv …` before sending it. When `/*` reaches LakeSpace
-  directly after a stage path, the statement is refused rather than reading the whole stage.
-- A trailing `/` marks a directory.
-
-### `@stage` is not `@@variable`
-
-`@@name` is a MySQL system variable. Since 109-B (NOVA-126) the parser builds the stage registry from the ANTLR4 parse tree, and `@@version_comment` lexes as two `AT` tokens beginning a `systemVariable` — the grammar never reaches the `stageReference` rule for it, so it can never be read as a stage named `version_comment`. This matters in practice: every MySQL client asks for `@@version_comment` on connect.
+- The stage name is an ordinary object name: one, two or three parts, completed
+  from the session's current database and schema. The path follows the first `/`.
+- The dotted file forms of the StarRocks-era dialect (`@stage1.data.csv`) are not
+  a path: the dots make a qualified *stage name*. Write `@stage1/data.csv`.
+- A stage is recognised as a relation only directly after `FROM` or `JOIN`, and as
+  the stage of `COPY INTO`, `LIST`, `REMOVE`, `GET` and `PUT`. Text inside string
+  literals and comments is never a stage.
+- In a statement that reads a stage, `$1`, `$2`, ... are columns by position, never
+  parameters.
 
 ---
 
-## Stage vs user variable — decided by the grammar's position
+## Reading files as a table
 
-A stage and a user variable are spelled identically: `@x` in `SELECT @x` and `@stage1` in `SELECT * FROM @stage1`. The grammar decides by **position**: its `stageReference` rule sits under `relationPrimary`, so a stage is only recognised where a table may stand. The bare and directory forms (`@stage1`, `@stage1/`) are admitted there too.
+```sql
+SELECT $1, $2 FROM @landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE));
+SELECT * FROM @landing/2026/ ;
+```
 
-| Position | Interpretation |
-|----------|----------------|
-| In a table position (`FROM` / `JOIN` / subquery / CTE / `INSERT … SELECT`) | Stage |
-| Anywhere else — a select list, `WHERE`, a function argument | User variable |
-
-Because the decision is the grammar's, there is no comma-subquery or `ON`-clause heuristic to get wrong: `FROM (SELECT @x, @y FROM t), @stage2` recognises only `@stage2`, and `SELECT @x, @y FROM @stage1, @stage2` recognises both stages.
-
-### Literals and comments are data
-
-A reference inside a string literal or a comment is not a stage: the lexer emits it as a single hidden/string token, so the parser never builds a `stageReference` for it. This is not cosmetic: an earlier regex revision read the `FROM` in `'FROM @x'` as the live keyword and rewrote the user's literal into `FILES(...)` with credentials injected into it (`NOVA-29`).
+- Allowed in a query and in the statements that run one: DML, `CREATE TABLE ... AS`,
+  `COPY INTO @stage FROM (query)` and `EXPLAIN`.
+- Needs `READ` on the stage (or its ownership), checked when the statement is
+  planned. The files are the stage's: no table grant, row filter or mask applies.
+- The path names one file or a folder (every file below it). At most 1000 files
+  are read (`LAKESPACE_RESOURCE_EXHAUSTED`); a path without files is
+  `LAKESPACE_OBJECT_NOT_FOUND`.
+- **Format.** The read's `FORMAT` applies, else the stage's. Without either the
+  statement is `LAKESPACE_INVALID_PROPERTY`. There is no detection from a file
+  extension or from file contents.
+- CSV columns are text named `$1`, `$2`, ... by position; `HEADER = TRUE` skips the
+  header line (it does not rename the columns). Parquet and JSON columns keep
+  their names.
+- A view, task or dynamic table that reads a stage is `LAKESPACE_FEATURE_UNSUPPORTED`.
 
 ---
 
-## Command types
+## File commands
 
-`detect_command_type` classifies the statement from the parsed tree plus the leading tokens:
+| Statement | Needs | Returns |
+| --- | --- | --- |
+| `LIST @stage[/path] [LIKE '...']` | `READ` (or ownership) | One row per file: `name`, `size`, `last_modified`, `etag` |
+| `REMOVE @stage[/path] [LIKE '...']` | `WRITE`; asks for destructive confirmation | The number of files removed |
+| `GET @stage/path/to/file` | `READ` | One row: `path`, `size`, `content` (binary). Larger than the gateway's `stage_get_max_bytes` (2 MiB unless set) is refused |
+| `PUT 'file://<name>' @stage[/folder] [OVERWRITE = TRUE \| FALSE]` | `WRITE`; internal stages only | One row: `source`, `target`, `size`, `status`. The file travels with the statement as a Flight SQL update |
 
-| `CommandType` | Trigger |
-|---------------|---------|
-| `STAGE_QUERY` | A `SELECT` / `WITH` / `EXPLAIN` / `DESCRIBE` / `SHOW` statement carrying a stage |
-| `STAGE_BROWSE` | `LIST @stage` |
-| `STAGE_LOAD` | `COPY INTO <table> FROM @stage` |
-| `STAGE_EXPORT` | `COPY INTO @stage FROM <table>` |
-| `REGULAR` | Anything else, **or** any statement with no stage reference |
-
-`LIST` and `COPY INTO` are LakeSpace surfaces the StarRocks 4.1 grammar does not model, so their references are scanned from the token stream (`_nova_surface_stage_refs`). `LIST` is a special case: StarRocks has no `LIST` statement, so LakeSpace parses `LIST [FILES] @stage1` as `STAGE_BROWSE` and translates the whole statement to `SELECT * FROM FILES(... 'list_files_only'='true', 'list_recursively'='true')`. Physical paths in the listing are shown as `@stage1/...`. A bare `LIST` with no stage falls back to `REGULAR` and travels untouched, failing visibly with the engine's own syntax error.
-
-A syntax error does not raise from `parse_sql`: it is recorded in `ParsedSQL.errors` with the exact `line:col`, and the registry stays empty so a malformed statement is never partially rewritten.
-
-> The `CommandType` enum and the docs mention `LIST`, but there is no implementation behind it. Treat `LIST` as documented-but-unimplemented.
+An external stage refuses `REMOVE`, `PUT` and `COPY INTO @stage` with
+`LAKESPACE_FEATURE_UNSUPPORTED`.
 
 ---
 
-## Translation
+## Loading and unloading
 
-`translate_stage_query(parsed, stage_configs, format_overrides=None)` (`translator.py:87`):
+```sql
+-- load
+COPY INTO sales.public.orders FROM @landing/2026/
+  PATTERN = '.*[.]csv' FORMAT = (TYPE = CSV HEADER = TRUE) ON_ERROR = CONTINUE;
 
-1. For each reference, look up the stage in `stage_configs`. Missing → `ValueError("Stage '<name>' not found")`.
-2. Build the S3 path (`build_s3_path`):
+-- unload (exports data)
+COPY INTO @exports/orders/ FROM (SELECT * FROM sales.public.orders) FORMAT = (TYPE = PARQUET);
+```
 
-   ```
-   parts = [base_prefix] + path_parts + [file_name?]
-   → s3://{bucket}/{joined}
-   ```
-
-   With `base_prefix='datalake/bronze/stage1'` and `@stage1.folder.file.parquet`:
-   `s3://lakespace-stages/datalake/bronze/stage1/folder/file.parquet`.
-
-3. Determine the format:
-   - `format_overrides[stage]` if supplied;
-   - else from the file name extension;
-   - else `csv` + a warning (`"⚠️ No file extension for @<stage>, defaulting to CSV"`).
-4. Replace the reference text with a `FILES(...)` call. Every reference in the statement is rewritten — a comma list of two stages becomes two `FILES()` calls.
-5. Append `"Resolved @<stage> reference for execution"` to warnings.
-
-### Format detection
-
-`detect_format_from_filename` (`translator.py:143`) handles compound extensions:
-
-| Input | Output |
-|-------|--------|
-| `data.csv` | `csv` |
-| `events.parquet` | `parquet` |
-| `config.json` | `json` |
-| `data.csv.gz` | `csv` (compression stripped) |
-| `events.parquet.snappy` | `parquet` |
-| `data` (no extension) | `csv` |
-
-Mapping: `csv`/`tsv`/`txt`/`xlsx`/`xls`/`log`/`sql` → `csv`; `json`/`jsonl`/`ndjson`/`xml` → `json`; `parquet` → `parquet`; `orc` → `orc`; `avro` → `avro`. Compression extensions `gz`/`bz2`/`snappy`/`zstd`/`lzo` are stripped first.
-
-The content-based detector (`detector.py`) provides `detect_format_from_content` (magic bytes: `PAR1` → parquet, `ORC` → orc, gzip → csv, `{`/`[` → json) and `detect_format_from_listing` (dominant format among sampled keys). These are used when a reference has no extension; **no extension also produces the CSV-default warning**.
+- `COPY INTO table FROM @stage` needs `INSERT` on the table and `READ` on the stage.
+  It records the files it loaded (by the stage's object ID, path, size and ETag) and
+  skips them next time unless `FORCE = TRUE`. One load commits one snapshot. The
+  result has one row per file (`file`, `status`, `rows_loaded`, `rows_skipped`, `note`).
+  `SHOW LOADS` and `information_schema.loads` list load history.
+- `COPY INTO @stage FROM (table | (query))` needs `WRITE` on the stage. The query
+  reads as the role's `SELECT` would, with its row filters and masks; a query that
+  reads a stream is refused. `MAX_FILE_SIZE` closes a file (16 MiB unless set, at most
+  256 MiB). The result has one row per file (`file`, `rows_unloaded`, `bytes`). Files are new
+  objects (`data_<statement>_<n>.<csv|json|parquet>`); an unload never replaces a file.
+- An unload has the `exports_data` effect: the SQL Workspace asks for confirmation,
+  and contexts that may not export (the MySQL proxy, assistant read-only tools)
+  refuse it.
+- Not served yet (`LAKESPACE_FEATURE_UNSUPPORTED`): loading from a query over a
+  stage, `AVRO` and `ORC`, and some CSV/JSON load options. See the grammar §2 for
+  the full list.
 
 ---
 
-## CSV auto-detection
+## Credentials
 
-CSV and TSV files are pre-read so the engine receives the right parser. This is I/O and lives in the caller (`QueryService._detect_csv_params`, `service.py:1104`), not in the pure pipeline.
+After the privilege check, the gateway issues a short-lived storage key for that
+one stage: STS `AssumeRole` as the database's `stage_vendor` storage user, with a
+session policy limited to the stage's folder and to the checked access (`READ`
+keys get and list; `WRITE` keys put, delete and list). An external stage is read
+with a `READ` key limited to its connection's bucket and folder. The key never
+leaves the gateway, and no SQL text, plan, result or audit row carries it.
 
-1. Only the **first** stage reference is inspected.
-2. Only for `csv`/`tsv` extensions.
-3. A `boto3` range read of the first 8 KB.
-4. Delimiter detected by counting `,` `;` `\t` `|` in the first line; the most frequent wins, default `,`.
-5. Enclosure detected if the first line starts and ends with `"`.
-6. Header detection: if the first and second lines have the same field count and most first-line fields are non-numeric, the first line is a header.
-7. Produces `FILES()` params: `csv.column_separator`, `csv.trim_space=true`, optionally `csv.enclose` + `csv.escape`, and `csv.skip_header=1`.
-8. Header names are captured and **rename the result columns** in the response (the CSV parser yields `$1`, `$2`, …).
-
-Failure to pre-read (unreachable endpoint, missing credential, <2 lines) falls back to defaults and logs a warning; the query still runs, just untuned.
-
----
-
-## Credential injection
-
-`get_credential_params("s3")` (`injector.py:26`) reads the storage connection from `lakespace.yaml`/env via `app.core.config`. There is **no hardcoded fallback** — when nothing is configured the parameter set is empty and the `FILES()` call fails loudly instead of authenticating with a well-known default.
-
-For S3/MinIO the injected params are:
-
-```
-'aws.s3.access_key'='***'
-'aws.s3.secret_key'='***'
-'aws.s3.endpoint'=…          (if configured)
-```
-
-The translator can also inject credentials directly when it is given a `StorageConfig` with `access_key`, in which case it additionally emits `aws.s3.region`, and for non-HTTPS endpoints `aws.s3.enable_ssl=false`, `aws.s3.enable_path_style_access=true`, `aws.s3.use_aws_sdk_default_behavior=false`, `aws.s3.use_instance_profile=false`. Both paths are per-key idempotent, so no parameter is duplicated.
-
-> This section documents *that* injection happens and what the resulting parameter names are. It intentionally does not document how to cause a value to leak or how to read one back.
-
-Azure and GCS credential injection are not yet implemented (`injector.py:46`); the functions return an empty dict for those types.
-
----
-
-## Examples that pass the pipeline
-
-### Simple file query
-
-```sql
--- user writes
-SELECT * FROM @stage1.data.csv LIMIT 5
-
--- engine receives (credentials shown as placeholders)
-SELECT * FROM FILES('path'='s3://bucket/datalake/bronze/stage1/data.csv',
-  'format'='csv', 'aws.s3.access_key'='K', 'aws.s3.secret_key'='S') LIMIT 5
-```
-
-### Nested path with parquet
-
-```sql
-SELECT * FROM @silver.stage1.folder.events.parquet
-```
-
-→ `s3://{bucket}/{silver-prefix}/folder/events.parquet`, format `parquet`.
-
-### Directory form
-
-```sql
-SELECT * FROM @stage1/
-```
-
-→ format defaults to `csv` with the "No file extension" warning.
-
-### Two stages in one statement
-
-```sql
-SELECT * FROM @stage1.a.csv JOIN @stage2.b.csv ON a.id = b.id
-```
-
-→ two `FILES()` calls, both injected.
-
-### A variable and a stage together
-
-```sql
-SELECT @x, * FROM @stage1.data.csv
-```
-
-→ `@x` stays a variable; only `@stage1` is rewritten.
-
-### Literal that names a stage
-
-```sql
-SELECT * FROM t WHERE name = 'FROM @stage1'
-```
-
-→ passes through byte-for-byte. No `FILES()`, no credentials, no warning.
+A database without `stage_vendor` answers `LAKESPACE_FEATURE_UNSUPPORTED` after the
+privilege check.
 
 ---
 
@@ -220,32 +143,26 @@ SELECT * FROM t WHERE name = 'FROM @stage1'
 
 | Situation | Behaviour |
 |-----------|-----------|
-| `@x` in an expression position | Treated as a user variable, not a stage. |
-| `@@var` | Never a stage (lookbehind). |
-| Reference inside a literal/comment | Data; ignored. |
-| Unknown stage name | `ValueError("Stage '<name>' not found")`; the workspace returns it as the statement error and audits `ERROR`. |
-| No file extension | Defaults to `csv` + warning. |
-| CSV pre-read fails | Defaults; query runs, logs the cause. |
-| `LIST @stage` | Translated to a `FILES()` listing; paths are shown as `@stage/...`. |
-| Storage error naming a path | The bucket path is shown as `@stage/...` and the endpoint as `<storage endpoint>`. |
+| Unknown stage, or one the role may not see | `LAKESPACE_OBJECT_NOT_FOUND` (the same answer) |
+| No `FORMAT` on the read or the stage | `LAKESPACE_INVALID_PROPERTY` |
+| More than 1000 files | `LAKESPACE_RESOURCE_EXHAUSTED` |
+| Path without files | `LAKESPACE_OBJECT_NOT_FOUND` |
+| Writing to an external stage | `LAKESPACE_FEATURE_UNSUPPORTED` |
+| Stage export from the MySQL proxy or a read-only tool | Refused before it runs |
+| `FILES(...)` or a storage URL in user SQL | Not LakeSpace SQL; files are read only through `@stage` |
 
-### `db.default.table` normalization (related)
-
-Before parsing, `QueryService.execute` normalizes the UI's `<db>.default.<table>` placeholder to `<db>.<table>` (`service.py:67`). The rewrite is anchored to a table position (`FROM`/`JOIN`/`INTO`/`UPDATE`/`TABLE`/comma), so `config.default.value` is untouched. `@stage` paths are masked before this normalization so a stage path containing `default` is never rewritten.
+The SQL Workspace's schema picker sends `default` when no schema is chosen; it means
+"keep the database's current schema", not a schema name. The MySQL proxy path
+(`QueryService.execute`) still rewrites a `<db>.default.<table>` reference in a
+table position to `<db>.<table>` (`service.py`, `_normalize_default_schema_qualification`).
 
 ---
 
 ## Verification
 
-| Claim | Test |
-|-------|------|
-| Dotted, bare, and directory forms all parse as stages | `test_dialect.py::TestStageVersusVariable::test_bare_and_directory_stage_forms_are_stages` |
-| Expression operands are variables | `test_dialect.py::TestStageVersusVariable::test_expression_operand_is_a_variable` |
-| `@@` system variables are not stages | `test_dialect.py::TestStageVersusVariable::test_system_variables_are_not_stages` |
-| A comma in a FROM list adds a stage; in an expression list does not | `test_dialect.py::TestStageVersusVariable::test_a_comma_in_a_from_list_introduces_another_stage` / `...expression_list_does_not_create_stages` |
-| Literals/comments are data | `test_dialect.py::TestStageVersusVariable::test_a_stage_keyword_inside_a_literal_or_comment_is_not_a_stage` |
-| Literal naming a stage passes through untouched | `test_dialect.py::TestTranslator::test_translation_leaves_a_literal_naming_a_stage_untouched` |
-| Bare/directory stages reach translation | `test_dialect.py::TestBareAndDirectoryStagesReachTranslation` |
-| Format detection incl. compound extensions | `test_dialect.py::TestTranslator::test_detect_format_*` |
-| Unknown stage raises | `test_dialect.py::TestTranslator::test_translate_missing_stage_raises` |
-| CSV params + credentials coexist | `test_sql_pipeline_files_params.py` |
+| Claim | Evidence |
+|-------|----------|
+| Stage reads, `LIST`, `REMOVE`, `COPY INTO` load/unload, `ON_ERROR = CONTINUE`, load history | Conformance IDs `NSQL-STG-001` to `NSQL-STG-009` in `engine/crates/lakespace-sql/conformance/registry.tsv` (all `pass`) |
+| Stage reference parsing and stage reads | `engine/crates/lakespace-sql/tests/it/stage_reads.rs`, `stages.rs`, `frontend.rs` |
+| Load and unload | `engine/crates/lakespace-sql/tests/it/copy.rs`, `unload.rs` |
+| Stage DDL and files through the gateway | `engine/crates/lakespace-gateway/tests/it/binary.rs`, `flight_sql.rs` |

@@ -7,22 +7,31 @@
 ## Architecture
 
 ```text
-StarRocks FE :8030/metrics ───┐
-StarRocks BE :8040/metrics ───┤
-LakeSpace API :8000/metrics ──┤
+LakeSpace API :8000/metrics ──┐
 Scheduler :9101/metrics ──────┤
-Task worker :9102/metrics ────┼──> Prometheus ──> Grafana / LakeSpace dashboards
-Agent worker :9103/metrics ───┤        │
-Redis exporter :9121 ─────────┤        └────────> alert rules
-Docker Linux runtime :9100 ──┤
-Stage/policy HTTP probes ─────┘
+Workers :9102, :9106-9111 ────┼──> Prometheus ──> Grafana / LakeSpace dashboards
+Redis exporter :9121 ─────────┤        │
+Docker Linux runtime :9100 ──┤        └────────> alert rules
+Stage storage HTTP probe ─────┘
+
+LakeSpace gateway (Metrics Flight action) ──> LakeSpace monitoring API
+                                              (Cluster Monitor, Production Health)
 ```
+
+The worker ports are the task worker (9102) and the ML, notebook, automation,
+autopilot, maintenance and outbox workers (9106 to 9111), as listed in
+`docker/observability/prometheus/targets/`. StarRocks FE/BE scrapes and the
+Ranger policy probe were removed with StarRocks and Ranger in the W5 cutover.
+Prometheus does not scrape the LakeSpace gateway; its statement, latency,
+session and pool counters are read through the gateway's `Metrics` Flight
+action by the app's monitoring service (under `ACCOUNTADMIN`, or as the
+`svc_monitoring` service principal for the health sampler).
 
 LakeSpace's existing admin-gated monitoring API continues to provide detailed
 query, audit, task, and readiness records. Prometheus stores operational time
-series; Grafana presents those series in six provisioned dashboards. The
-observability stack never queries `LAKESPACE_SYSTEM` directly and adds no persistent
-application database.
+series; Grafana presents those series in five provisioned dashboards. The
+observability stack never queries the LakeSpace metadata database directly and
+adds no persistent application database.
 
 ## Implementation
 
@@ -89,25 +98,25 @@ Docker Desktop, that is the Linux VM, not the macOS kernel or total Mac capacity
 - **Jobs and agents:** scheduler leadership and failures, queue depth, task
   graph and migration job outcomes, Studio Auto outcomes, durations, polling
   errors, AI Search indexing health, and process resources.
-- **StarRocks engine:** native FE/BE query, admission, memory, disk, and
-  compaction metrics. The queries are checked against local StarRocks 4.1.4
-  `/metrics` output.
+- **Query engine:** the StarRocks FE/BE dashboard was removed with StarRocks.
+  Gateway health and query counters are shown in LakeSpace's own
+  [Cluster Monitor](13-cluster-monitor.md) and Production Health pages.
 - **Host system:** Linux runtime CPU, load, memory, swap, internal filesystem
   capacity, disk I/O, and network. On OrbStack, filesystem capacity uses the
   Docker data mount when `/` is not exposed as an internal filesystem.
-- **Dependencies:** Redis health and traffic, stage storage and Ranger policy
-  HTTP probes, scrape failures, and Prometheus health.
+- **Dependencies:** Redis health and traffic, the stage storage HTTP probe,
+  scrape failures, and Prometheus health.
 
 Prometheus rules cover scrape loss, stalled loops, missing scheduler leader,
 proxy listener failure, dependency loss, backlog, partial reconciliation,
 enqueue failure, task/agent failure ratio, search indexing errors or stalled
-polling, HTTP 5xx ratio, FE latency, BE disk use, and Linux runtime CPU,
+polling, HTTP 5xx ratio, and Linux runtime CPU,
 memory, and filesystem pressure. Rules are visible in Prometheus and Grafana.
 Notification delivery needs an operator-selected contact point; no destination
 is stored here.
 
-This design adapts the native FE/BE scrape, file provisioning, alerts, and
-acceptance-check pattern from
+The earlier StarRocks-era design adapted the native FE/BE scrape, file
+provisioning, alerts, and acceptance-check pattern from
 [StarRocks Production Automation](https://github.com/abdull93/StarRocks-Production-automation/tree/0c27b7a640cf1f210282e0467444fe6af32de99f).
 That repository's monitoring installer assumes fixed VM counts, dedicated
 Ubuntu hosts, and a specific MinIO appliance. LakeSpace instead uses its own Docker
@@ -124,8 +133,7 @@ Prometheus can reach them through `host.docker.internal`. Restrict access to
 those ports at the host firewall. Secrets remain in ignored `.env` files.
 
 The dashboards show missing series as **No data**. A service with no scrape
-target is not treated as healthy. FE journal replay lag is not presented as a
-zero-value health signal on LakeSpace's current single-FE topology. Ephemeral ML
+target is not treated as healthy. Ephemeral ML
 training processes are observed through the API's process and SQL metrics,
 while their detailed run records remain in LakeSpace's ML surfaces. On a multi-host
 production deployment, deploy one node exporter per Linux host and select a

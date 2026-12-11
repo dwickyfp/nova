@@ -56,18 +56,20 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
   (see [the user store](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)).
 - **Writes run as written.** A notebook token only logs in from
   `NOTEBOOK_SANDBOX_NETWORKS`. Running a cell is the request, as with any SQL
-  client: what the role may change is Ranger's decision, the SQL guard and
+  client: what the role may change is the gateway's decision from the policy
+  store, the SQL guard and
   `ACCOUNTADMIN` protections apply, and every statement is audited. Astro still
   needs the person's approval to run a cell.
-- **Transactions.** DuckDB opens a transaction around writes; StarRocks
-  explicit transactions refuse DDL and MERGE, so the proxy answers
-  `START TRANSACTION`/`COMMIT`/`ROLLBACK` on a notebook connection itself and
-  each statement commits as it runs (a `ROLLBACK` undoes nothing).
+- **Transactions.** DuckDB opens a transaction around writes. The proxy
+  answers `START TRANSACTION`/`COMMIT`/`ROLLBACK` on a notebook connection
+  itself and each statement commits as it runs (a `ROLLBACK` undoes nothing).
+  This began because StarRocks explicit transactions refused DDL and MERGE;
+  the proxy still behaves this way on the LakeSpace gateway.
 - **No secret in the sandbox environment.** The Jupyter token is the only
   environment value. The data token travels in a one-time file the kernel reads
   and deletes; DuckDB redacts it in `duckdb_secrets()`. User code can still read
   its own kernel's memory — the token is the user's own, read-only identity,
-  which is why enforcement lives in the proxy and Ranger, not in the kernel.
+  which is why enforcement lives in the proxy and the gateway, not in the kernel.
 - **Role changes.** Before each run the worker compares the run's session and
   role with the runtime's token and re-attaches `lakespace` when they differ or the
   token passed half its lifetime.
@@ -109,8 +111,8 @@ the shared workspaces they own or that are shared with one of their roles.
   change something gets 403. Only the owner shares, renames or deletes it.
   Roles offered for sharing are validated against the engine's roles.
 - **Sharing is files only.** Queries and notebooks still run as the person
-  who runs them, under their own active role; Ranger decides what data they
-  see. The audit actor of a change in a shared workspace is the person
+  who runs them, under their own active role; the gateway's policy store
+  decides what data they see. The audit actor of a change in a shared workspace is the person
   (`workspaces/actor.py`), not the namespace.
 - **UI.** The split button creates a SQL file (main half) or, from its menu, a
   notebook, a folder or a shared workspace, in the place last selected in the
@@ -141,19 +143,17 @@ the shared workspaces they own or that are shared with one of their roles.
   file) — the worker resolves the stage like SQL does, checks
   `check_stage_access(..., "write")` for the role, uploads through the stage
   service and audits (`notebook_put`).
-- **Postgres and Snowflake.** StarRocks 4.1.4 JDBC catalogs refuse every write
-  ("fail to begin transaction"), so a DuckDB write through such an attach is
-  refused by the proxy with a pointer, and `con.write` / `con.merge_into` go to
-  **write-back** (`catalog/writeback.py`):
-  1. Ranger first: `role_allows` for the exact `catalog.schema.table` and
-     action (INSERT to append; INSERT and UPDATE to merge; DELETE to overwrite
-     or delete matches); deny items win, and a policy that could cover the
-     table but uses Ranger semantics the check does not evaluate
-     (`allowExceptions`, `isDenyAllElse`, a non-zero `policyPriority`,
-     patterns other than `*`, exclusions) refuses the write.
+- **Postgres and Snowflake.** A DuckDB write through a Postgres or Snowflake
+  catalog attach is refused by the proxy with a pointer (the rule dates from
+  StarRocks 4.1.4 JDBC catalogs, which refused every write), and `con.write` /
+  `con.merge_into` go to **write-back** (`catalog/writeback.py`):
+  1. The policy store first: `role_allows` reads the active role's effective
+     access for the exact `catalog.schema.table` and action (INSERT to append;
+     INSERT and UPDATE to merge; DELETE to overwrite or delete matches);
+     anything that cannot be answered is a refusal.
   2. A separate **write credential** on the connection (security admin,
      Catalog → Connections → Notebook writes, stored encrypted in
-     `CATALOG_CONNECTION_WRITE_CREDENTIALS`). The engine's catalog keeps its
+     `lakespace_meta.catalog_connection_write_credentials`). The engine's catalog keeps its
      read credential. Without one, writes are refused.
   3. One transaction on the source: rows load into a session table (Postgres
      `COPY`, Snowflake bound inserts), then append, overwrite (delete and
@@ -208,7 +208,7 @@ DuckDB's `mysql` scanner needed these proxy changes:
   `COMMIT`/`ROLLBACK`).
 - On a notebook connection, the scanner's four catalog queries
   (`app/proxy/notebook_metadata.py`) follow LakeSpace's catalog rule instead of raw
-  `information_schema`, which Ranger can refuse to a role that may still read
+  `information_schema`, which the engine can refuse to a role that may still read
   its own tables: schemas come from `SHOW DATABASES` (hidden databases
   removed); columns from the scanner's own query, or `SHOW FULL COLUMNS` per
   table when that is refused; indexes and size are answered locally.

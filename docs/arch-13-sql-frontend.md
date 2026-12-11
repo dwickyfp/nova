@@ -10,6 +10,35 @@
 > [guide](../backend/app/sql_frontend/AGENTS.md). The rest of this page records
 > the StarRocks-era design.
 
+## What replaced it
+
+- **Parsing, binding and planning** are the engine's: the `lakespace-sql` crate
+  implements the LakeSpace dialect ([ADR-002](architecture/native-engine/ADR-002-lakespace-sql-dialect.md)),
+  and the gateway runs every statement on the caller's session, opened by
+  identity assertion with one named active role.
+- **Statement analysis** comes from the gateway's `AnalyzeStatements` action:
+  kind, effects, objects, target, parameters, details for app-owned statements
+  (users, app tasks, `CREATE MODEL`, `CALL SYSTEM$...`) and a per-statement
+  worksheet admission (refusal, confirmation, stage export, role switch).
+  `backend/app/sql_frontend/engine/` is the Engine Port over the gateway;
+  `analysis/effects.py` keeps the effects and the confirmation policy.
+- **Worksheet execution** is `backend/app/modules/query/worksheet.py`
+  (`run_worksheet`); the MySQL proxy and other app callers use
+  `QueryService.execute`, which keeps the app's regex guard
+  (`common/sql_guard.py`) before the gateway's analysis.
+- **Stages** are engine schema objects. The engine checks the stage privilege
+  and the gateway issues a short-lived key for that one stage; no app code
+  translates `@stage` to `FILES()` or injects credentials any more
+  ([02 — Stage Queries](sql_docs/02-stage-queries.md)).
+- **Authorization** is the gateway's, from the policy store
+  ([POLICY_STORE.md](architecture/native-engine/POLICY_STORE.md)); the managed
+  Ranger operations below no longer exist.
+- **New syntax** is an engine change: the grammar, the parser and the
+  conformance registry (`engine/crates/lakespace-sql/conformance/registry.tsv`).
+  The extension workflow at the end of this page no longer applies.
+
+See [01 — The SQL Pipeline](sql_docs/01-dialect-pipeline.md) for the current flow.
+
 ## Architecture
 
 ```mermaid
@@ -493,6 +522,10 @@ sql_frontend:
 ```
 
 ## Developer Extension Workflow
+
+Historical. The grammar, AST builders, planners and rules this workflow
+names were deleted in W5 R11; add syntax in the engine instead (see
+"What replaced it" above).
 
 1. Add syntax inside a marked LakeSpace grammar region, then run
    `bash backend/scripts/generate_grammar.sh`. Add parser corpus cases for

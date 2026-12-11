@@ -13,7 +13,7 @@ workload observations.
 ## Execution identity and telemetry
 
 A LakeSpace execution UUID links one bounded workload observation to its existing
-LakeSpace audit UUIDs and optional StarRocks query UUIDs. QueryRepository consumes or
+LakeSpace audit UUIDs and optional engine query IDs. QueryRepository consumes or
 drains the result before reading LAST_QUERY_ID on the same connection. It makes
 that extra round trip only when something reads the id: a diagnostic, experiment
 or maintenance run, a captured profile, or a workload observation this process
@@ -53,20 +53,21 @@ available policy revision, and query settings. Native observations without a
 named active role remain visible but cannot enroll for replay. Two people with
 the same role never share a cohort.
 
-In Ranger mode, the existing client supplies the service, policy and tag revision
-counters when available. The collector caches this control-plane revision for
-five seconds and freezes it at execution start. This is not an assertion about
-FE policy propagation. Enrollment records the current revision; delegated
-connections and statements recheck it. Changed or newly available revisions
+The available policy revision is the LakeSpace policy store's revision
+(`lakespace_meta.policy_store_revision()`); there is no Ranger mode since the W5
+cutover. Enrollment and each proof record the current revision; delegated
+connections and statements recheck it, and a change between proof and apply
+refuses the apply as `policy_revision_changed`. Changed or newly available revisions
 invalidate the old scope; a metadata outage blocks delegated work. Observation
 collection remains best effort and cannot interrupt user queries.
 
 ## Persistence and scheduling
 
-Flat LAKESPACE_SYSTEM.QUERY_AUTOPILOT_* primary-key tables hold families,
+PostgreSQL tables `lakespace_meta.query_autopilot_*` hold families,
 observations, rollups, baselines, evidence, incidents, opportunities,
-experiments, actions, outcomes, policies, enrollments, and jobs. Initialization is additive
-and idempotent. The existing scheduler persists aggregation and cleanup jobs;
+experiments, actions, outcomes, policies, enrollments, and jobs. The one-shot
+metadata migrator creates them; the application does not create tables at
+startup. The existing scheduler persists aggregation and cleanup jobs;
 the existing lakespace-worker consumes durable intents. Redis provides renewable
 leases for jobs, candidates, objects, and sandbox databases.
 
@@ -87,10 +88,10 @@ the history period. Completed periodic housekeeping jobs expire separately.
 
 ## Evidence and deterministic decisions
 
-Selective profiles, ANALYZE PROFILE, EXPLAIN COSTS, statistics metadata,
-resource-group metrics, and query-correlated BE logs use the caller's governed
-SQL path. Evidence distinguishes unavailable, expired, unsupported, and
-unauthorized.
+Evidence is read through the caller's governed SQL path and distinguishes
+unavailable, expired, unsupported, and unauthorized. The StarRocks-era sources
+(ANALYZE PROFILE, EXPLAIN COSTS, resource-group metrics and BE logs) were removed
+with StarRocks.
 
 On the LakeSpace gateway (`gateway_evidence.py`) the plan is `EXPLAIN <sample>`
 (the `logical_plan` row, summarized as operators, depth and scanned tables),
@@ -112,9 +113,10 @@ table's health recommends compaction for a family with at least 20
 executions, and `SORT_KEY` (`ALTER TABLE t CLUSTER BY (...)`). A proposal
 queues a `recommend` job in which the gateway analyzes the statement in the
 owner-acting service session; a refusal blocks the candidate with its reason.
-A saved candidate is analyzed in the caller's session. StarRocks-only kinds
-(statistics, histograms, indexes, resource groups, plan baselines, plan
-advisor, refresh-policy changes) are refused before any SQL is written.
+A saved candidate is analyzed in the caller's session. Kinds that only the
+removed StarRocks engine served (statistics, histograms, indexes, resource
+groups, plan baselines, plan advisor, refresh-policy changes) are refused
+before any SQL is written, because the gateway has no statement for them.
 
 A `MATERIALIZED_VIEW` candidate becomes a dynamic table on the gateway
 (`dynamic_tables.py`). Its owner recommendation is
@@ -133,9 +135,9 @@ exact cohort; paths do not enter responses. Log diagnoses require an explicit
 engine error on a line naming the exact query UUID. Nearby timestamps alone do
 not prove a cause.
 
-The pinned profile adapter reads FE admission pending time separately from
-pipeline waits and retains exact row counters when the engine prints both a
-rounded and complete value. Counter pairs come from the same execution. A
+On the earlier StarRocks engine, the pinned profile adapter read FE admission
+pending time separately from pipeline waits and retained exact row counters when
+the engine printed both a rounded and complete value. Counter pairs come from the same execution. A
 resource snapshot without a matching query ID cannot establish contention.
 
 Mergeable logarithmic latency distributions retain counts. Percentiles are
@@ -176,8 +178,9 @@ principal and role. It compares supported source/snapshot security effects,
 runs three warm-ups and 30 measurements per rewrite phase, and requires full
 typed equivalence, exact MV scan binding and unchanged freshness. Unsupported
 principal/group/conditional policies block this comparison. The effect preview
-does not replace FE authorization or prove policy propagation by itself.
-The enrolled or collected Ranger proof also enters the candidate's evidence digest and
+does not replace the gateway's authorization by itself.
+The enrolled policy acceptance proof (`policy_acceptance` evidence from the
+`gateway_acceptance` source) also enters the candidate's evidence digest and
 availability checks. Replacing, modifying or expiring that proof invalidates
 approval/application eligibility without relying only on an enrollment version.
 
@@ -203,6 +206,11 @@ service's explicit database, table and materialized-view resource scopes;
 select remains a column resource, while creation and maintenance use their
 engine-defined resource levels.
 
+> The resource-group and refresh-policy trials below were designed for the
+> StarRocks engine. The LakeSpace gateway has no resource groups and no
+> materialized-view refresh policies, so those candidate kinds are refused
+> before any SQL is written (see above).
+
 Resource-group trials create a disposable group and select it explicitly on the
 replay connection. The engine-required classifier matches only `0.0.0.0/32`,
 which cannot be a TCP client's source address. The trial copies inspectable CPU,
@@ -224,8 +232,8 @@ original engine identity and definition to the experiment. Changed ownership
 invalidates application. A redundant refresh reported as SKIPPED is ready only
 when the pinned FE confirms a valid rewrite, zero errors, freshness at or after
 the last successful refresh, and compatible base-table versions. Missing fields
-leave freshness unproven. Refresh trials retain the same scoped Ranger gate as
-MV creation.
+leave freshness unproven. Refresh trials retain the same scoped policy
+acceptance gate as MV creation.
 
 GOVERNED is the initial mode. Bounded enrolled basic statistics maintenance can
 be AUTO after a passing trial. Explicitly enrolled native feedback follows the
@@ -242,8 +250,9 @@ The experiment also records the digest of the production action statements.
 Apply recompiles from the bound sample; a different definition, including a
 compiler change between deployments, clears approval and blocks maintenance.
 MV acceptance additionally requires actual rewrite, freshness, equivalence and
-an exact, unexpired patched-FE Ranger row-filter/masking acceptance record.
-MV definitions retain unprojected grouping keys so Ranger can evaluate filters;
+an exact, unexpired `policy_acceptance` record for the gateway's row access and
+masking policies. MV definitions retain unprojected grouping keys so row access
+policies can evaluate filters;
 the workload projection stays unchanged. Rewrites that change result metadata
 fail typed comparison even when cell values match.
 

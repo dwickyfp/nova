@@ -1,6 +1,14 @@
 # Module 05: Table Manager
 
-> Create, alter, and manage StarRocks tables — including columns, partitions, distribution, indexes, and properties.
+> Create, alter, and manage LakeSpace tables — Iceberg tables in the Polaris catalog, served by the LakeSpace engine.
+
+> **Note.** The table types, distribution, and property sections below come from
+> the earlier StarRocks-based specification (Primary/Duplicate/Aggregate Key
+> OLAP tables, buckets, replication). StarRocks was removed in the W5 cutover.
+> LakeSpace tables have columns with `NOT NULL`, `DEFAULT` and comments, an
+> informational (not enforced) `PRIMARY KEY`, Iceberg `PARTITION BY`
+> transforms (`YEAR`/`MONTH`/`DAY`/`HOUR`, `BUCKET`, `TRUNCATE`) and
+> `CLUSTER BY`; see the [table grammar](architecture/native-engine/grammar/ddl.md).
 
 ---
 

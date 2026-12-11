@@ -1,20 +1,36 @@
 # Architecture 04: Database Model — LAKESPACE_SYSTEM
 
-> Status: HISTORICAL DESIGN, NON-NORMATIVE. The nested schema diagram and
-> persistence/credential claims below are superseded. Current relational names
-> are flat tables in `LAKESPACE_SYSTEM`; Redis holds runtime state and managed storage
-> holds object payloads. Inspect the owning schema initialization and [root contracts](../AGENTS.md).
-> The approved [production migration](architecture/production-refactor/ACCEPTANCE.md)
-> replaces this historical placement rule with PG17 after verified cutover.
-> Consult its [baseline](architecture/production-refactor/BASELINE_AUDIT.md) and
-> [migration state](architecture/production-refactor/TRACEABILITY.md) for progress.
+> Status: HISTORICAL DESIGN, NON-NORMATIVE. Everything below this note
+> describes the StarRocks-based design, in which LakeSpace kept its state in a
+> StarRocks `LAKESPACE_SYSTEM` database created at startup. StarRocks was
+> removed in the W5 cutover (owner decision, 7 December 2026), and nothing
+> reads or writes `LAKESPACE_SYSTEM` any more.
+
+## Current model
+
+| State | Where it lives now |
+|---|---|
+| LakeSpace control metadata (configuration, audit, catalog, ML registry, jobs, Studio objects) | PostgreSQL 17, database `lakespace_control`, schema `lakespace_meta` |
+| Users, roles, privileges, row access and masking policies | The user store and policy store in `lakespace_meta` |
+| Governed analytical data | Iceberg tables in the Polaris catalog, files in the object store, served by the LakeSpace gateway |
+| Stages | Objects in the engine catalog; internal stage files under the lake's `_stages/` folder |
+| Sessions, caches, locks, leases, wakeups | Redis |
+| File, notebook and model payloads | Managed object storage |
+
+The metadata tables are created and changed only by the one-shot migrator
+([metadata migrations](../backend/metadata_migrations/AGENTS.md)); the
+application never migrates PostgreSQL at startup. Metadata is never exposed as
+a user SQL connection. See the [root contracts](../AGENTS.md) for the rules.
+
+The historical design follows.
 
 > All persistent state lives in StarRocks `LAKESPACE_SYSTEM` database.
 > No SQLite, no PostgreSQL. LakeSpace is a pure StarRocks application.
+> *(Historical; no longer true.)*
 
 ---
 
-## Architecture
+## Architecture (historical)
 
 ```
 ┌─ lakespace.yaml + .env ─────────────────────────────────────┐
@@ -157,7 +173,7 @@ LINEAGE.LOAD_HISTORY ──── standalone (append-only)
 
 ---
 
-## Initialization
+## Initialization (historical, removed)
 
 ```python
 async def init_lakespace_system():
@@ -184,7 +200,7 @@ async def init_lakespace_system():
 
 ---
 
-## CRUD via StarRocks Primary Key
+## CRUD via StarRocks Primary Key (historical)
 
 ```python
 # Stage CRUD

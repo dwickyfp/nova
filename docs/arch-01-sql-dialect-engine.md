@@ -1,79 +1,81 @@
 # Architecture 01: SQL Dialect Engine
 
-> Stage lowering and secret injection within LakeSpace's SQL frontend.
+> Where LakeSpace SQL is parsed, how stages are resolved, and how storage secrets stay out of SQL.
 
 ## Architecture
 
-The production compiler is described in [Architecture 13: SQL Frontend and
-Planner](arch-13-sql-frontend.md). It parses every statement through the central
-ANTLR parser, builds typed nodes, analyzes effects, selects a registered planner
-and applies ordered rules before execution.
+The LakeSpace SQL dialect ([ADR-002](architecture/native-engine/ADR-002-lakespace-sql-dialect.md))
+is parsed, bound and planned by the Rust `lakespace-sql` crate and executed by the
+gateway (Flight SQL). The app has no SQL grammar (W5 R11): the central ANTLR
+parser, the stage translator and the credential injector described in earlier
+versions of this page were removed with StarRocks. [Architecture 13](arch-13-sql-frontend.md)
+keeps the record of that frontend.
 
 ```text
-QueryService / MySQL proxy
-  → hard guard → central parser → typed AST → semantic analysis
-  → planner registry + capabilities → ordered rules → execution plan
-  → executor → stage resolution + authorization → secret resolution
-  → existing stage translator / injector → StarRocks
-  → redacted QueryResult + audit
+SQL Workspace (run_worksheet) / MySQL proxy (QueryService)
+  → caller's gateway session (identity assertion, one active role)
+  → AnalyzeStatements: kind, effects, objects, worksheet admission
+  → admission and confirmation → app-owned statements or gateway execution
+  → redacted result + audit (lakespace_meta.audit_log)
 ```
 
-Stage references come from the central tree. `@stage` is a relation or command
-reference by grammar position; `@x` in an expression remains a user variable.
-Strings, comments, aliases, numeric paths and glob segments keep their source
-spans. Original and normalized SQL are separate; executable fragments are sliced
-from normalized source rather than assembled from tree text.
+The app keeps the boundary in `backend/app/sql_frontend/`: the Engine Port
+(`engine/`, `current_engine()` returns `LakeSpaceEngine` over the gateway),
+statement analysis through the caller's session, syntax-only analysis as the
+service principal `svc_syntax` (`engine/syntax.py`), and statement effects and the
+confirmation policy (`analysis/effects.py`). See
+[STATEMENT_ANALYSIS.md](architecture/native-engine/STATEMENT_ANALYSIS.md) and
+[01 — The SQL Pipeline](sql_docs/01-dialect-pipeline.md).
 
-## Implementation
+## Stages
 
-`app/sql_frontend/stages.py` creates the existing `ParsedSQL` translator view
-without reparsing. `StageReferenceRule` attaches the stage-lowering requirement to
-an engine plan. `app/sql_frontend/execution/stages.py` binds scoped stage names,
-checks access and resolves storage credentials. It also owns CSV header and
-parameter detection. The translator and injector remain in
-`app/modules/query/dialect/`.
-
-Reference offsets identify individual configurations and CSV parameters. Two
-references to the same stage name can therefore resolve independently across
-scopes or connections. Authorization runs for all selected stages before any
-storage secret is read. The late execution step produces the credential-bearing
-SQL sent to StarRocks; plans, responses and audit rows remain credential-free.
-
-Supported stage forms include:
+A stage is a governed schema object of the engine (`CREATE STAGE`, `SHOW STAGES`,
+`DESCRIBE STAGE`). The parser reads `@name[/path]`, where the name is an ordinary
+one- to three-part object name, directly after `FROM` or `JOIN` and as the stage
+of `COPY INTO`, `LIST`, `REMOVE`, `GET` and `PUT`. Strings and comments never
+hold a stage reference, and in a statement that reads a stage `$1`, `$2`, ... are
+columns by position.
 
 ```sql
-SELECT * FROM @stage1.folder.data.csv;
-SELECT * FROM @silver.stage1.data.parquet;
-LIST FILES @stage1/;
-COPY INTO target_table FROM @stage1.data.csv;
-COPY INTO @stage1.output.parquet FROM source_table;
-INSERT INTO @stage1.output.parquet SELECT * FROM source_table;
+SELECT $1, $2 FROM @landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE));
+LIST @landing/2026/;
+COPY INTO sales.public.orders FROM @landing/2026/ FORMAT = (TYPE = CSV HEADER = TRUE);
+COPY INTO @exports/orders/ FROM (SELECT * FROM sales.public.orders) FORMAT = (TYPE = PARQUET);
 ```
 
-Export operations retain the existing export guard. Unsupported COPY options are
-rejected. Native FILES() statements retain their existing behavior. Task bodies
-cannot persist stage references or populated credentials.
+The engine checks the caller's privilege on the stage (`READ` or `WRITE`) while
+planning. Only after that check does the gateway issue a short-lived storage key
+for that one stage and access, through STS `AssumeRole` as the database's
+`stage_vendor` storage user (`lakespace-gateway/src/stage_vending.rs`). The key
+stays in the gateway process; plans, responses and audit rows carry none.
+External stages over an S3 connection are read-only. `FILES(...)` and storage URLs
+are not LakeSpace SQL. The full stage reference is
+[02 — Stage Queries](sql_docs/02-stage-queries.md).
 
 ## Integration Points
 
-QueryService and its EXPLAIN path use the central executor. ML training and
-streaming SQL use `sql_frontend/preparation.py` and the same stage runtime.
-The proxy uses central stage spans during variable substitution and reuses an
-unchanged tree within its request. Assistant syntax validation has no catalog
-or secret access.
-
-The legacy `parse_sql`, `stage_reference_at` and compact feature parser APIs stay
-available for existing callers. `_parse_tree` and `_lex` delegate construction to
-the central parser/tokenizer. Their compatibility shortcuts and fallback scans
-are not used for production SQL classification.
+- The SQL Workspace (`POST /api/v1/query/execute`, `/explain`) runs scripts through
+  `modules/query/worksheet.py`; the MySQL proxy and other app callers run
+  `QueryService.execute`, which applies the app's regex guard first
+  (`common/sql_guard.py`).
+- ML training (`CREATE MODEL`) reads the gateway's `model` detail and runs the
+  training query as the caller; `TABLE(PREDICT(...))`, `TABLE(FORECAST(...))` and
+  the `AI_*` functions run on the gateway, which calls the app's internal ML and
+  AI services.
+- The Stage Manager runs stage statements in the caller's own gateway session
+  (`modules/stages/gateway.py`).
+- Assistant syntax checks use the syntax-only analysis and have no catalog or
+  secret access.
 
 ## Configuration
 
-Stages remain schema-bound metadata in LAKESPACE_SYSTEM; storage connections and
-credentials remain in lakespace.yaml and environment/secret providers. The frontend
-requires no new persistent schema. Parser regeneration uses the existing pinned
-ANTLR 4.13.2 generator at build time, with committed Python artifacts.
+The app reaches the gateway at `LAKESPACE_GATEWAY_LOCATION` (`grpc+tls`; plain
+`grpc` only on loopback) and signs identity assertions with
+`LAKESPACE_ASSERTION_SIGNING_KEY` / `LAKESPACE_ASSERTION_KEY_ID`. Stage
+credentials are configured on the gateway per database (`stage_vendor`); account
+connections hold secret references, never values. No SQL grammar is generated
+or committed in the app.
 
-For extension registration, effects, binding, capability profiles, composite
-semantics and validation results, see [the frontend architecture](arch-13-sql-frontend.md)
-and [migration report](benchmarks/sql-frontend-migration.md).
+For the analysis contract see [STATEMENT_ANALYSIS.md](architecture/native-engine/STATEMENT_ANALYSIS.md),
+for the grammar see [the grammar reference](architecture/native-engine/grammar/README.md),
+and for the migration record see [the migration report](benchmarks/sql-frontend-migration.md).

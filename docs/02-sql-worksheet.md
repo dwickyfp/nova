@@ -48,8 +48,7 @@
 | Feature | Description |
 |---------|-------------|
 | Stage autocomplete | Type `@` → suggest stages, then files |
-| @stage rewrite | Transparently translate `@stage.file.ext` to `FILES()` |
-| Rewrite indicator | Show translated SQL (collapsible) |
+| @stage read | The gateway reads `@stage/path` directly, after checking `READ` on the stage |
 | Error on missing stage | Clear error if stage not found |
 
 ### Query History
@@ -99,78 +98,69 @@ INSERT INTO @stage1.exports.backup.parquet SELECT * FROM orders;
 
 ---
 
-## SQL Rewrite Flow
+## How a Stage Read Runs
+
+There is no SQL rewrite. The worksheet sends the statement to the LakeSpace
+gateway on the caller's session, and the gateway reads the stage itself:
 
 ```
 User writes:
-  SELECT * FROM @stage1.data_pembayaran.csv LIMIT 10;
+  SELECT $1, $2 FROM @landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE)) LIMIT 10;
 
-Backend rewrites:
-  SELECT * FROM FILES(
-      'path' = 's3://lakespace-stages/datalake/bronze/stage1/data_pembayaran.csv',
-      'format' = 'csv',
-      'csv.column_separator' = ',',
-      'aws.s3.endpoint' = 'http://minio:9000',
-      'aws.s3.access_key' = '...',
-      'aws.s3.secret_key' = '...',
-      'aws.s3.enable_path_style_access' = 'true',
-      'aws.s3.enable_ssl' = 'false'
-  ) LIMIT 10;
-
-StarRocks executes rewritten SQL → returns results to UI
+Gateway:
+  checks READ on the stage when the statement is planned
+  → issues a short-lived storage key for that stage's folder only
+  → reads the files and returns rows to the UI
 ```
+
+No storage location or credential appears in the SQL, the results, or the
+query history. The full stage grammar (`LIST`, `GET`, `PUT`, `REMOVE`,
+`COPY INTO`, external stages) is in
+[the stage grammar](architecture/native-engine/grammar/pipelines.md).
+
+> The dotted `@stage1.folder.file.ext` forms in the reference above come from
+> the earlier StarRocks-based release, which rewrote them into `FILES()`. The
+> current grammar names files as `@stage/path`.
 
 ---
 
 ## Supported Statements
 
-LakeSpace SQL Worksheet supports ALL StarRocks SQL statements:
+LakeSpace SQL Worksheet runs LakeSpace SQL on the gateway
+([grammar](architecture/native-engine/grammar/README.md)):
 
 - **DDL:** CREATE/ALTER/DROP (TABLE, VIEW, MV, DATABASE, FUNCTION, PIPE, TASK, CATALOG, etc.)
 - **DML:** SELECT, INSERT, UPDATE, DELETE, TRUNCATE, and LakeSpace `MERGE INTO`
   (see [MERGE INTO](#merge-into))
-- **LOAD:** INSERT INTO ... SELECT FROM FILES(), INSERT INTO FILES() (unload)
+- **LOAD:** `COPY INTO` a table from a stage, `COPY INTO @stage FROM (query)` (unload), `INSERT ... SELECT FROM @stage`
 - **ADMIN:** SHOW, DESCRIBE, EXPLAIN, SET, USE, KILL
-- **Custom:** @stage syntax, BROWSE STAGE, DESCRIBE FILE, LOAD FROM STAGE
+- **Stage files:** `@stage` reads, `LIST`, `GET`, `PUT`, `REMOVE`
 
 ## MERGE INTO
 
-StarRocks 4.1.4 has no `MERGE`; LakeSpace lowers it (`backend/app/sql_frontend/merge.py`)
-so a LakeSpace Primary Key table can be synchronised from any relation the caller can
-read, including a Snowflake, PostgreSQL or remote StarRocks catalog:
+`MERGE` is native LakeSpace SQL, planned and run by the gateway on Iceberg
+tables ([grammar](architecture/native-engine/grammar/dml.md)):
 
 ```sql
 MERGE INTO sales.orders AS t
-USING sf_sales.SALES.ORDERS AS s            -- a table, view, or (subquery) AS s
-ON t.order_id = s.ORDER_ID                  -- the target's whole primary key
-WHEN MATCHED AND s.IS_PAID THEN UPDATE SET status = 'paid', amount = s.AMOUNT
-WHEN MATCHED AND s.CANCELLED THEN DELETE
-WHEN NOT MATCHED THEN INSERT (order_id, region, amount) VALUES (s.ORDER_ID, s.REGION, s.AMOUNT)
+USING staging.orders_in AS s                -- a table (optionally AT a snapshot) or (subquery) AS s
+ON t.order_id = s.order_id
+WHEN MATCHED AND s.is_paid THEN UPDATE SET status = 'paid', amount = s.amount
+WHEN MATCHED AND s.cancelled THEN DELETE
+WHEN NOT MATCHED THEN INSERT (order_id, region, amount) VALUES (s.order_id, s.region, s.amount)
 ```
 
-- **Target.** A LakeSpace Primary Key table (`default_catalog`). External catalogs
-  are read-only sources.
-- **ON.** Equalities joined by `AND` that compare every primary key column of
-  the target with a source value. Other conditions go in `WHEN ... AND`.
-- **Clauses.** Tried in order; the first whose condition holds applies, and a
-  row no clause selects is left unchanged. Only the last `WHEN MATCHED` and the
-  last `WHEN NOT MATCHED` may omit `AND <condition>`. `WHEN NOT MATCHED` reads
-  only the source. `UPDATE SET` cannot change a key column; `DEFAULT` gives a
-  column its table default. `INSERT` without a column list fills the columns in
-  table order (generated columns excepted); a column it omits gets its default
-  or, for an auto-increment column, the next value.
-- **Lowering.** Updates and inserts become one partial-update `INSERT INTO
-  target (key, columns the clauses set) SELECT ... FROM source LEFT JOIN target
-  ON ...`, so they are written completely or not at all. A matched row keeps
-  every column no clause sets and a new row gets its defaults, so columns the
-  MERGE never mentions (masked ones included) are never rewritten. Two source
-  rows acting on the same key fail the statement before anything is written.
-- **DELETE.** `WHEN MATCHED ... THEN DELETE` runs a key check and a `DELETE`
-  before the upsert. Those are separate engine statements (best-effort): the
-  engine has no multi-statement transaction for `DELETE` on this deployment.
-  `DELETE` cannot be combined with `WHEN NOT MATCHED ... INSERT` in one MERGE.
-- **Confirmation and audit.** A MERGE that can update or delete rows asks for
-  confirmation like `UPDATE`. The audit row records the MERGE and the
-  statements it ran; catalog lineage links the source tables to the target.
-- **Tasks.** MERGE is not a `CREATE TASK` body.
+- **Clauses.** `WHEN` branches are tried in order; the first whose condition
+  holds applies. `UPDATE SET`, `UPDATE ALL BY NAME`, `DELETE`, `INSERT (...)
+  VALUES (...)` and `INSERT ALL BY NAME` are supported; `DEFAULT` gives a
+  column its default.
+- **One match per row.** A target row that matches more than one source row
+  fails the statement with `LAKESPACE_DML_NONDETERMINISTIC`, as for `UPDATE`.
+- **Transactions.** Inside `BEGIN`, `MERGE` sees the transaction's own rows
+  and `COMMIT` publishes it with the rest of the transaction as one snapshot.
+- **Confirmation.** A MERGE that can update or delete rows asks for
+  confirmation like `UPDATE`; the gateway's statement analysis decides which
+  statements are destructive.
 
+The earlier release lowered `MERGE` into StarRocks statements on Primary Key
+tables; that lowering was removed with StarRocks in the W5 cutover.

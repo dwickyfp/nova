@@ -8,7 +8,29 @@ execution and a passing oracle.
 The suite is still being verified. The full matrix has not passed. Do not infer
 complete SQL support from the inventory, generated cases, or a passing subset.
 
-## Inventory and sources
+## Status on the LakeSpace engine
+
+This matrix was built for StarRocks 4.1.4, which was removed with Ranger in
+the W5 cutover (7 December 2026). The suite has **not yet been ported** to the
+LakeSpace engine: its inventory still reads the deleted
+`backend/app/sql_dialect/grammar/StarRocks.g4` and runs StarRocks'
+`SHOW FULL BUILTIN FUNCTIONS` (`inventory.py`, `manifest.py`), so it cannot run
+as written against the current stack. Every inventory count, boundary and result
+below that names StarRocks behaviour is a historical StarRocks result and is
+**not yet verified on the LakeSpace engine**.
+
+Current evidence for LakeSpace SQL is the engine's conformance registry,
+`engine/crates/lakespace-sql/conformance/registry.tsv` (one row per conformance
+ID with its status), with the integration tests in
+`engine/crates/lakespace-sql/tests/it/` and the gateway's tests. The grammar is
+[docs/architecture/native-engine/grammar/](../architecture/native-engine/grammar/README.md),
+and the meaning of each conformance ID is in its
+[conformance list](../architecture/native-engine/grammar/conformance.md).
+
+## Inventory and sources (StarRocks era)
+
+The rest of this section describes the StarRocks inventory as it was; it is not
+yet verified on the LakeSpace engine.
 
 The captured local inventory contains 820 function names, 6,242 distinct
 name/argument/return/kind catalog entries, and 264 grammar statement alternatives.
@@ -104,7 +126,7 @@ require an explicit supported user path or a sourced exclusion; their presence i
 | DDL/DML | Database/table key models, CTAS/LIKE, views/MVs/indexes/partitions, generated columns, insert/overwrite/update/delete, alter/drop/truncate, and verified effects |
 | Stage | File schemas, CSV/Parquet/ORC, directory/glob, LIST, COPY, export, multi-stage joins, denied access, and all file/metadata cleanup |
 | LakeSpace SQL | Task metadata plus actual execution, supported ML types, SQL prediction/forecast, API pairs where required, and relay materialization limits |
-| AI | Seven configured live aliases, `ai_query` contract, semantic/schema criteria, secret redaction, and a shared cost ceiling |
+| AI | Seven configured live aliases, the gateway's `AI_*` function contract ([05](05-ai-functions.md)), semantic/schema criteria, secret redaction, and a shared cost ceiling |
 | Session/protocol | Login, role/catalog/database, user/system variables, charset, result metadata/NULL, scripts, limits, ping, timeouts, disconnect, and actual mysql:8.0 |
 | Governance | Active-role enforcement, denied access, row filtering, masking, grants/revocations, protected ACCOUNTADMIN, redacted audit, and cache/session isolation |
 | Operations | External catalogs, load/export/pipe, SQL UDFs, statistics, profiles/EXPLAIN, advisor/baseline, dictionary, resources, backup/restore with live prerequisites |
@@ -246,7 +268,9 @@ that selection. Full `all` runs add blocked outcomes for every unmapped function
 or statement. `scalar_logical_overloads_tested` counts passing typed recipes from
 the source registry independently of the lossy catalog entries.
 
-Examples of source-backed runtime boundaries:
+Examples of source-backed runtime boundaries on StarRocks 4.1.4 (historical; not
+yet verified on the LakeSpace engine, where stages read CSV, Parquet and JSON and
+refuse AVRO and ORC loads, see [02](02-stage-queries.md)):
 
 - The pinned FILES implementation accepts CSV, Parquet, ORC, and Avro; it refuses
   JSON. The stage JSON case therefore verifies that refusal. Avro still needs a
@@ -257,7 +281,10 @@ Examples of source-backed runtime boundaries:
   sufficient positive evidence. See
   [AnalyticAnalyzer](https://github.com/StarRocks/starrocks/blob/4a9848edf03f5c936dac664b2d52527f48e72eb0/fe/fe-core/src/main/java/com/starrocks/sql/analyzer/AnalyticAnalyzer.java).
 
-The current investigation also reproduced a BE SIGSEGV in
+The following crash and run reports are historical StarRocks results; the
+StarRocks backend (BE) no longer exists.
+
+The investigation also reproduced a BE SIGSEGV in
 `ds_hll_accumulate` when the planner lowered a constant input into an HLL state
 function. This public aggregate and its state paths require the isolated stack;
 they remain blocked on the primary stack. The interrupted full run selected
@@ -283,7 +310,7 @@ three-argument `ds_hll_count_distinct` DECIMALV2 contracts, recorded separately
 in catalog and concrete-definition cases. The engine reports an index error;
 these failures remain open.
 
-The current investigation also reproduced malformed DATE state output for
+The investigation also reproduced malformed DATE state output for
 `any_value_state`, and a state merge caused a BE process failure. Keep that
 reproduction confined to disposable engines. It remains a failure until a
 validated engine fix establishes the correct value and type; it is not an
@@ -324,16 +351,19 @@ were verified. It does not guarantee every possible SQL/input combination.
 
 Before delivery, run the full backend unit coverage suite, eval scorecard,
 changed-file Ruff, seeded real-engine integration with all isolated port overrides,
-and patched-FE/Ranger acceptance. Grammar edits additionally need drift and
-regeneration checks. Required checks must cover the final code after remote-main
-integration. Missing dependencies, engine crashes, incomplete coverage, failed
-checks, or failed cleanup block commit/push under the repository's completion
-rules.
+and the gateway's policy-store and role acceptance (CI "Engine policy store" and
+"Engine stack gates"). Grammar changes are made in the engine's grammar and need
+its conformance registry and tests updated. Required checks must cover the final
+code after remote-main integration. Missing dependencies, engine crashes,
+incomplete coverage, failed checks, or failed cleanup block commit/push under
+the repository's completion rules.
 
-## Development verification, 2026-10-04
+## Development verification on StarRocks, 2026-10-04 (historical)
 
-These results apply to the local checkout and selected cases. They are not a
-GitHub Actions result or evidence that the full mandatory matrix has passed.
+These results were recorded on the StarRocks stack before the W5 cutover, for
+the local checkout and selected cases. They are not a GitHub Actions result,
+not evidence that the full mandatory matrix has passed, and not yet verified on
+the LakeSpace engine.
 
 | Check | Observed result |
 | --- | --- |

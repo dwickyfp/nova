@@ -26,7 +26,7 @@ The assistant message request accepts an optional `app_context` alongside legacy
 
 Current selection, entity, and execution evidence take precedence when Astro resolves references such as “this role” or “fix it”. Events for another surface, workspace document, or entity are excluded from the current reference set. A client without `app_context` continues through the existing assistant request path.
 
-The client's `domain.role` describes what the page displayed. The authenticated StarRocks session remains the authority for execution and authorization. A page cannot grant itself privileges by changing its context envelope.
+The client's `domain.role` describes what the page displayed. The caller's authenticated LakeSpace gateway session, under the policy store, remains the authority for execution and authorization. A page cannot grant itself privileges by changing its context envelope.
 
 ### Turn harness
 
@@ -122,7 +122,7 @@ message, in their original order. Some OpenAI-compatible gateways keep only
 the first system message and silently drop the rest, which removed the page
 context, the turn plan and the loop's corrections from the model's view.
 
-Authenticated client action dispatch is recorded in `LAKESPACE_SYSTEM.AUDIT_LOG` before the SSE action is sent. If that write fails, the action is not dispatched. Only capability and surface names are logged; arguments and page data are excluded.
+Authenticated client action dispatch is recorded in the audit log (`lakespace_meta.audit_log`) before the SSE action is sent. If that write fails, the action is not dispatched. Only capability and surface names are logged; arguments and page data are excluded.
 
 A capability that intentionally navigates away from its surface declares `mayChangeSurface`; all other actions fail if the page changes while they run. The action's originating surface and correlation ID remain attached to its outcome event.
 
@@ -134,7 +134,7 @@ SQL Workspace records a generated execution ID, the active document, status, ela
 
 The SQL rewrite records the editor content and attached line range used to build its diff. It refuses to apply if the document changed or the target statement moved. Duplicate statements without a unique recorded location are not attached for repair. Running SQL from a Astro code card publishes an artifact run and correlated query outcome, so a subsequent “fix it” can inspect that failure even when the page has no SQL execution widget.
 
-The typed Ranger `grant_role_access` workflow reads effective access after submitting grants. It marks success only when every requested permission is visible in the readback. The audit outcome records the verification result. Ranger-to-StarRocks enforcement may still have propagation delay after this readback.
+The typed `grant_role_access` workflow submits grants to the LakeSpace policy store and then reads effective access back. It marks success only when every requested permission is visible in the readback. The audit outcome records the verification result.
 
 The `inspect_agent_configuration` tool reads the current Studio agent through the owner-scoped repository and returns bounded configuration facts, including a chart capability diagnostic. It does not read that agent's conversation or run the agent.
 
@@ -178,6 +178,6 @@ publishEvent({
 
 ## Configuration
 
-The application context and event buffer are request-local or in-memory frontend state; no new database or credentials store is introduced. Existing assistant provider configuration, thread persistence in `LAKESPACE_SYSTEM`, and consent policy continue to apply. The generic API bridge still uses its existing operation catalog and security filters.
+The application context and event buffer are request-local or in-memory frontend state; no new database or credentials store is introduced. Existing assistant provider configuration, thread persistence in PostgreSQL (`lakespace_meta`), and consent policy continue to apply. The generic API bridge still uses its existing operation catalog and security filters.
 
 The current client action vocabulary is intentionally small. Add a new action to the backend allowlist and a page registration only when its arguments and postcondition are explicit. The action must be covered by a behavior eval as well as frontend validation tests.

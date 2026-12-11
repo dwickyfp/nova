@@ -32,8 +32,8 @@ The Intelligence Engine extends these owners with Context Graph references,
 semantic monitors, News, investigations, decisions and outcome evaluation.
 Its implementation and acceptance status are tracked in
 [the delivery matrix](benchmarks/business-intelligence/delivery.md). Local
-deterministic tests and ordinary StarRocks integration do not establish patched-FE
-Ranger acceptance or live-provider improvement.
+deterministic tests and ordinary engine integration do not establish
+live-provider improvement.
 
 Lifecycle APIs use `/api/v1/intelligence`. Graph nodes reference published
 Semantic View versions or immutable knowledge and decision revisions. Graph
@@ -89,8 +89,8 @@ Reading (`GET /intelligence/newspaper`, `GET /intelligence/stories/{id}`) first
 requires the per-user News entitlement, which an administrator sets under Users
 & Roles and which is off by default. The reader then runs every proof query of
 the edition under their own active role. A story is returned only when each of
-its proofs is reproduced exactly, so Ranger row filters and masks decide
-visibility in the engine. A reader with partial access sees slice stories they
+its proofs is reproduced exactly, so the gateway's row access and masking
+policies decide visibility in the engine. A reader with partial access sees slice stories they
 can reproduce and never a total. Unavailable, unauthorized and revised stories
 all return 404. No story data is cached across requests.
 
@@ -150,10 +150,10 @@ The tables live in the PostgreSQL control metadata; the one-shot metadata migrat
 
 At startup, `semantic_migration.py` copies legacy Agent Studio definitions and verified queries into Semantic View versions with the original IDs. Imported Views are private to their owners; a shared agent can use one only when its role grant and bound View ID are verified, and every query still checks the caller's source access. The agent binding backfill fills `semantic_view_ids` only when it is SQL NULL, preserving an explicit empty list. An unsupported or invalid legacy Ossie definition remains a private, review-only draft with its original content visible; the owner must add a valid 0.1.1 version before validation and publication. Legacy authoring routes are deprecated so new edits go through versioned Semantic Views.
 
-Metadata and source access require the caller's identity and active role. Search rehydrates hits through that session. Feature and Semantic queries use the source relation under Ranger. Agent Studio's `semantic_query` answers natural-language questions against bound active Views or a release's pinned published versions; `semantic_view_query` takes explicit metrics and dimensions. Both use the same View catalog. Astro can use the structured View tool directly. The assistant also exposes consent-gated `ai_search` and `feature_lookup`. Astro answers product questions from packaged, cited reference knowledge without executing these data tools. The bounded assistant evaluation suite covers explanation routing and the data tools.
+Metadata and source access require the caller's identity and active role. Search rehydrates hits through that session. Feature and Semantic queries read the source relation on the caller's gateway session, under the policy store's grants, row access and masking policies. Agent Studio's `semantic_query` answers natural-language questions against bound active Views or a release's pinned published versions; `semantic_view_query` takes explicit metrics and dimensions. Both use the same View catalog. Astro can use the structured View tool directly. The assistant also exposes consent-gated `ai_search` and `feature_lookup`. Astro answers product questions from packaged, cited reference knowledge without executing these data tools. The bounded assistant evaluation suite covers explanation routing and the data tools.
 
-Operational checks: inspect Search index versions and sync state when a build fails; use the retry route after restoring provider availability. Check embedding model revision/dimensions before rebuilding. Keep the previous active version until evaluation passes. If Redis is down, offline Feature lookup remains available. Audit events are written to `LAKESPACE_SYSTEM.AUDIT.LOG` for lifecycle and query operations.
+Operational checks: inspect Search index versions and sync state when a build fails; use the retry route after restoring provider availability. Check embedding model revision/dimensions before rebuilding. Keep the previous active version until evaluation passes. If Redis is down, offline Feature lookup remains available. Audit events are written to the PostgreSQL audit log (`lakespace_meta.audit_log`) for lifecycle and query operations.
 
 ## Limitations
 
-Search source reconciliation currently scans a bounded source set and runs from the API process. Large or rapidly changing sources need a dedicated durable worker and change stream. Feature refresh is manual; a scheduled refresh trigger is not yet connected to LakeSpace Task Orchestration. Semantic result comparison is exact over a bounded snapshot and can report a change when source rows mutate between executions; it does not provide transactional snapshot isolation across versions. A full Ranger policy matrix and scale benchmark remain release gates. See [the acceptance plan](specs/nova-intelligence-foundation-plan.md) for the test evidence and remaining gates. <!-- rebrand-r8: keep -->
+Search source reconciliation currently scans a bounded source set and runs from the API process. Large or rapidly changing sources need a dedicated durable worker and change stream. Feature refresh is manual; a scheduled refresh trigger is not yet connected to LakeSpace Task Orchestration. Semantic result comparison is exact over a bounded snapshot and can report a change when source rows mutate between executions; it does not provide transactional snapshot isolation across versions. A full policy-store policy matrix and scale benchmark remain release gates. See [the acceptance plan](specs/nova-intelligence-foundation-plan.md) for the test evidence and remaining gates. <!-- rebrand-r8: keep -->

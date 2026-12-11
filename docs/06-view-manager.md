@@ -26,6 +26,13 @@
 
 ## Materialized Views
 
+> **Note.** Materialized views were a StarRocks feature, and the rest of this
+> section is the earlier StarRocks-based specification. StarRocks was removed in
+> the W5 cutover, and LakeSpace SQL has no `CREATE MATERIALIZED VIEW`. Its
+> replacement is the dynamic table (`CREATE DYNAMIC TABLE ... TARGET_LAG = ...
+> AS <query>`); see the
+> [dynamic table grammar](architecture/native-engine/grammar/pipelines.md).
+
 ### MV Types
 
 | Type | Refresh | Use Case |
@@ -76,7 +83,7 @@
 
 ### MV Query Rewrite
 
-StarRocks optimizer can automatically rewrite queries to use MVs when beneficial.
+In the earlier StarRocks-based release, the optimizer could rewrite queries to use MVs. The LakeSpace engine has no MV query rewrite.
 
 | Feature | Description |
 |---------|-------------|

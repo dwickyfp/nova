@@ -271,7 +271,7 @@ outcome. Cancelled/superseded runs are not passes.
 
 Before any container-dependent command or fixture, inspect `docker compose ls`
 and `docker ps`, identify the existing project/ports and inspect setup/teardown.
-Reuse the compatible stack. Never create a duplicate FE/BE or supporting stack
+Reuse the compatible stack. Never create a duplicate engine or supporting stack
 because a default port is unavailable. Preserve development data and volumes;
 reseed/fault tests require existing disposable resources or authorized CI.
 Ask before creating a separate stack or resetting shared state unless that exact

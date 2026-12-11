@@ -2,6 +2,11 @@
 
 > Status: HISTORICAL DESIGN, NON-NORMATIVE. The directory tree, synchronous
 > database examples, and SQL pipeline below do not describe the current backend.
+> They come from the StarRocks-based design: the `@stage` → `FILES()` rewrite,
+> credential injection and the StarRocks connection pool were removed with
+> StarRocks in the W5 cutover. The backend now sends statements to the Rust
+> LakeSpace gateway over Flight SQL on the caller's own session (see
+> [the current engine connection](#engine-connection-current)).
 > Use [backend instructions](../backend/AGENTS.md), the dependency manifests,
 > and [current SQL architecture](arch-13-sql-frontend.md) for implementation.
 
@@ -224,7 +229,7 @@ backend/
    ├─ 3c. SQLCredentialInjector.inject(sql)
    │       → FILES(..., 'aws.s3.access_key'='...')
    │
-   └─ 3d. StarRocks.execute(final_sql)
+   └─ 3d. StarRocks.execute(final_sql)    (historical; see below)
            → {columns, rows}
    │
 4. Return SQLResponse
@@ -232,39 +237,24 @@ backend/
 
 ---
 
-## StarRocks Connection Management
+## Engine Connection (current)
 
-```python
-# db/starrocks.py
+The StarRocks connection pool that stood here (`db/starrocks.py`, a PyMySQL
+pool with a stored user and password) was removed with StarRocks in the W5
+cutover. LakeSpace now has one engine, the Rust LakeSpace gateway:
 
-class StarRocksPool:
-    """Connection pool for StarRocks (MySQL protocol)."""
-    
-    def __init__(self, host, port, user, password):
-        self.pool = []
-        self.config = {"host": host, "port": port, "user": user, "password": password}
-    
-    @contextmanager
-    def connection(self, database: str = None):
-        conn = pymysql.connect(
-            **self.config,
-            database=database,
-            charset="utf8mb4",
-            cursorclass=pymysql.cursors.DictCursor,
-            autocommit=True,
-        )
-        try:
-            yield conn
-        finally:
-            conn.close()
-    
-    def execute(self, sql: str, database: str = None) -> dict:
-        with self.connection(database) as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql)
-                if cur.description:
-                    columns = [desc[0] for desc in cur.description]
-                    rows = [list(r.values()) for r in cur.fetchall()]
-                    return {"columns": columns, "rows": rows}
-                return {"columns": [], "rows": [], "affected": cur.rowcount}
-```
+- `app.sql_frontend.engine.current_engine()` builds the gateway engine at
+  startup from `LAKESPACE_GATEWAY_LOCATION` (`grpc+tls://host:port`; plain
+  `grpc://` only on loopback) and `LAKESPACE_GATEWAY_TLS_ROOT_CERTS`, and
+  fails closed when the configuration or the assertion signing key is
+  missing. Nothing falls back to another engine.
+- Every user statement runs on the caller's own gateway session, opened with
+  a signed identity assertion (principal, active role, security-context
+  version), never a password
+  ([identity assertion](architecture/native-engine/IDENTITY_ASSERTION.md)).
+- The gateway analyzes each statement (`AnalyzeStatements`) for its kind and
+  effects, which drive the destructive-action confirmation and the audit row,
+  then runs it and enforces the policy store's privileges, row access and
+  masking policies.
+- LakeSpace's own control metadata is not in the engine: it lives in
+  PostgreSQL (`lakespace_control.lakespace_meta`).

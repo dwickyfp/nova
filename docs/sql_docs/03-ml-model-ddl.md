@@ -1,184 +1,127 @@
-# 03 — `CREATE ML_MODEL` DDL
+# 03 — `CREATE MODEL` DDL
 
-> LakeSpace's model-training statement. It is parsed in Python, trained by the ML engine, and **never sent to StarRocks** in its written form.
+> LakeSpace's model-training statement. The gateway parses it as part of the LakeSpace dialect; the app's ML engine trains and stores the model, running the training query as the caller.
 
-Sources: `backend/app/modules/query/dialect/ml_model.py`, `backend/app/modules/query/service.py`, `backend/app/modules/ml_engine/service.py`.
+Sources: `backend/app/modules/ml_engine/gateway_models.py`, `backend/app/modules/query/native.py`,
+`backend/app/modules/ml_engine/service.py`. Normative grammar: [grammar DDL §6](../architecture/native-engine/grammar/ddl.md).
+
+The StarRocks-era `CREATE ML_MODEL` statement and its Python parser (`query/dialect/ml_model.py`) were removed in W5 R11. The `QueryService` path refuses the old syntax (`CREATE ML_MODEL`, `ML_PREDICT(`, `ML_FORECAST(`, `ML_MATERIALIZE(`) with `ML_SYNTAX_REFUSED`, whose message names the LakeSpace forms; use `CREATE MODEL`.
 
 ---
 
 ## Concept
 
-Classical ML models (scikit-learn) are trained from a SQL query's result set. The user declares the model, its problem type, its target column, and the training query; LakeSpace fetches the rows, trains, evaluates, serializes the model, and stores it in `LAKESPACE_SYSTEM`.
+Models are trained from a SQL query's result set. The user declares the model, its type, its target and the training query; LakeSpace reads the rows through the caller's gateway session (so privileges, row access policies and masks apply), trains, evaluates, and stores the model.
 
-The DDL is intercepted in `QueryService.execute` (`service.py:234`): `is_create_ml_model(normalized_sql)` routes to `_execute_create_ml_model`, which calls `MLEngineService.train_model`. The regular StarRocks repository is never used for this statement (asserted by `test_ml_model_ddl.py::test_query_service_routes_create_ml_model_to_ml_engine`).
+Flow:
+
+1. The gateway's `AnalyzeStatements` returns the statement's `model` detail (name, properties, query, `OR REPLACE`, `IF NOT EXISTS`).
+2. `native.run_statement` (and the worksheet) hand it to `gateway_models.train_from_analysis`.
+3. `ml_engine_service.train_model` asks the gateway's `AuthorizeCreateModel` (`CREATE MODEL` on the current schema) before any data is read, checks the named columns against the training query, and trains (in the `lakespace-worker` process when `ML_TRAINING_EXECUTOR` is `worker`).
 
 ---
 
-## Grammar (v1)
+## Grammar
 
 ```
-CREATE ML_MODEL <model_name>
-  TYPE = CLASSIFICATION | REGRESSION
-  TARGET = <target_column>
-  [ALGORITHM = auto | linear | logistic | decision_tree | random_forest
-             | gradient_boost | knn | svm]
-  [TEST_SIZE = <0 ≤ x < 1>]
-  [FEATURES = (<col>, <col>, …)]
-  [HYPERPARAMETERS = JSON '{"n_estimators": 100}']
-  AS SELECT …
+CREATE [OR REPLACE] MODEL [IF NOT EXISTS] <model_name>
+  TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY | CLUSTERING
+  [TARGET = <column>]
+  [TIMESTAMP_COLUMN = <column>]
+  [SERIES = (<column>)]
+  [OPTIONS = (
+      ALGORITHM = '<name>' | 'auto',
+      FEATURES = (<col>, …),
+      HYPERPARAMETERS = '<json object>',
+      TEST_SIZE = <0 ≤ x < 1>,
+      HORIZON = <positive whole number>,
+      FREQUENCY = '<text>',
+      MODE = FAST | BALANCED | BEST )]
+  AS <query>
 ```
 
-- `<model_name>` accepts an identifier or a backticked identifier.
-- Clauses may appear on one line or across lines; matching is case-insensitive and `DOTALL`.
-- The training query must start with `SELECT`.
-- `TYPE` and `TARGET` are required. `ALGORITHM`, `TEST_SIZE`, `FEATURES`, `HYPERPARAMETERS` are optional.
-- `TEST_SIZE` must satisfy `0 ≤ x < 1`; outside that range raises `ValueError("CREATE ML_MODEL TEST_SIZE must be >= 0 and < 1")`.
-- `HYPERPARAMETERS` must be a JSON **object**; invalid JSON raises `ValueError("Invalid HYPERPARAMETERS JSON: …")`, a non-object raises `ValueError("CREATE ML_MODEL HYPERPARAMETERS must be a JSON object")`.
-- `FEATURES` must list at least one column.
-
-The parsed result is a frozen `CreateMLModelStatement` (`ml_model.py:41`) with `algorithm='auto'`, `test_size=0.2`, and `feature_columns=None`, `hyperparameters=None` as defaults.
+- The model belongs to the current database; its name has one part.
+- `TARGET` is required for `CLASSIFICATION`, `REGRESSION` and `FORECAST`.
+- `SERIES` names one column.
+- `HYPERPARAMETERS` is a JSON object written as text.
+- `ALGORITHM` defaults to `auto`; `MODE` defaults to `balanced`.
+- `CREATE MODEL` refuses a model that exists; `CREATE OR REPLACE MODEL` trains a new version of it; `IF NOT EXISTS` leaves it and answers `Model <name> already exists`. `OR REPLACE` with `IF NOT EXISTS` is refused.
+- `COMMENT` and any other property or option are refused; nothing is ignored.
+- A Flight SQL or ADBC client is refused with a hint to use a worksheet or the MySQL connection.
 
 ---
 
 ## Examples
 
-### Minimal classification model
-
 ```sql
-CREATE ML_MODEL churn_model
+CREATE MODEL churn_model
   TYPE = CLASSIFICATION
   TARGET = churned
-  AS SELECT age, income, churned FROM customers
-```
+  AS SELECT age, income, churned FROM customers;
 
-### Full form with backticks and JSON hyperparameters
-
-```sql
-CREATE ML_MODEL `revenue_model`
+CREATE OR REPLACE MODEL revenue_model
   TYPE = REGRESSION
-  TARGET = `revenue`
-  FEATURES = (`visits`, spend)
-  ALGORITHM = random_forest
-  TEST_SIZE = 0.25
-  HYPERPARAMETERS = JSON '{"n_estimators": 100}'
-  AS SELECT visits, spend, revenue FROM fact_sales
+  TARGET = revenue
+  OPTIONS = (FEATURES = (visits, spend), TEST_SIZE = 0.25,
+             HYPERPARAMETERS = '{"n_estimators": 100}')
+  AS SELECT visits, spend, revenue FROM fact_sales;
+
+CREATE MODEL daily_demand
+  TYPE = FORECAST
+  TARGET = units
+  TIMESTAMP_COLUMN = day
+  OPTIONS = (HORIZON = 14)
+  AS SELECT day, units FROM sales.public.daily_units;
 ```
 
-### Training from a stage file
-
-The training query takes the same pipeline as a worksheet statement, so `@stage` is allowed:
-
-```sql
-CREATE ML_MODEL sentiment_model
-  TYPE = CLASSIFICATION
-  TARGET = label
-  AS SELECT review_text, label FROM @reviews.training.csv
-```
-
-The `@stage` reference is translated and credentials injected before the query runs; the **stored** `training_sql` is the redacted form. See "Credential handling" below.
+The training query may read a stage (`FROM @stage/path (FORMAT => ...)`), with the caller's `READ` privilege on it; see [02 — Stage Queries](02-stage-queries.md).
 
 ---
 
 ## Error paths
 
-| Condition | Error |
-|-----------|-------|
-| Missing `AS SELECT` | `Invalid CREATE ML_MODEL syntax. Expected: CREATE ML_MODEL name TYPE = CLASSIFICATION|REGRESSION TARGET = target AS SELECT ...` |
-| Missing `TYPE` | `CREATE ML_MODEL requires TYPE = CLASSIFICATION or TYPE = REGRESSION` |
-| Missing `TARGET` | `CREATE ML_MODEL requires TARGET = target_column` |
-| `TEST_SIZE` out of range | `CREATE ML_MODEL TEST_SIZE must be >= 0 and < 1` |
-| Invalid hyperparameter JSON | `Invalid HYPERPARAMETERS JSON: <msg>` |
-| Hyperparameters not an object | `CREATE ML_MODEL HYPERPARAMETERS must be a JSON object` |
-| `FEATURES` empty | `CREATE ML_MODEL FEATURES must include at least one column` |
-| Training query returns no rows | `Training SQL returned no rows` |
-| Target not in result columns | `Target column '<x>' not found in query results` |
-| Fewer than 10 usable rows | `Not enough valid rows for training: <n>. Need at least 10.` |
-| Algorithm unsupported for type | `Algorithm '<x>' not supported for <type>` |
-| Unknown algorithm string | Fails regex match → parse falls back to the syntax error |
+Every refusal raises `ModelStatementRefused` (code `model_statement_refused`) before training starts:
+
+| Condition | Message |
+|-----------|---------|
+| Missing or unknown `TYPE` | `CREATE MODEL needs TYPE = FORECAST, CLASSIFICATION, REGRESSION, ANOMALY or CLUSTERING` |
+| Missing `TARGET` where required | `CREATE MODEL TYPE = <type> needs TARGET` |
+| Unknown property | `CREATE MODEL does not take <names> on the LakeSpace engine` |
+| Unknown option | `OPTIONS does not take <names>` |
+| More than one `SERIES` column | `CREATE MODEL takes one SERIES column` |
+| Bad `HYPERPARAMETERS` | `HYPERPARAMETERS is not JSON: …` / `HYPERPARAMETERS is a JSON object` |
+| `TEST_SIZE` out of range | `TEST_SIZE is at least 0 and below 1` |
+| Bad `HORIZON` | `HORIZON is a positive whole number` |
+| Bad `MODE` | `MODE is FAST, BALANCED or BEST` |
+| Qualified model or column name | `<what> takes a name without a prefix` |
+| Model exists without `OR REPLACE` | `Model <name> already exists; CREATE OR REPLACE MODEL trains a new version` |
+
+Training itself can still fail: a missing `CREATE MODEL` privilege, a named column the query does not return, or too few rows (tabular training needs at least 10 usable rows).
 
 ---
 
-## What training does
+## What is stored
 
-`MLEngineService.train_model` (`ml_engine/service.py:116`):
+| Table (`lakespace_meta`) | Content |
+|---|---|
+| `ml_models` | One row per model: name, type, target, features, hyperparameters, the **redacted** training SQL, database, owner, timestamps |
+| `ml_model_versions` | One row per trained version: version number, status, training rows, metrics, and the artifact's URI, sha256 and size |
+| `ml_model_aliases` | Named aliases pointing at a version |
 
-1. **Prepare** the training SQL through the shared pipeline (guard → `@stage` translation → credential injection → redaction). The engine form is used to fetch rows; the redacted form is what gets stored.
-2. **Fetch** rows on the user's connection if `username`/`password` are supplied (so StarRocks RBAC applies), otherwise on the system connection. Worksheet-triggered training always uses the user's connection.
-3. **Determine features**: if `FEATURES` was omitted, every returned column except the target.
-4. **Build `X`/`y`**, skipping rows with a NULL feature or NULL target. Non-numeric features are coerced with `float()`.
-5. **Encode labels** for classification when the target is non-numeric (`LabelEncoder`).
-6. **Pick the algorithm** when `ALGORITHM=auto` (see below).
-7. **Split** train/test with `random_state=42`, stratified for classification — but only when `0 < test_size` **and** there are at least 20 rows; otherwise the model trains and evaluates on the same data.
-8. **Train**, predict on the test split, compute metrics.
-9. **Serialize** the model *and* the feature list, target, and any label encoder as one joblib bundle, base64-encoded.
-10. **Store** metadata in `ML_MODELS` and the binary + metrics in `ML_MODEL_VERSIONS`.
-
-### Algorithm auto-selection
-
-`_pick_algorithm` (`ml_engine/service.py:77`):
-
-| Type | < 1000 rows | < 10000 rows | ≥ 10000 rows |
-|------|-------------|--------------|--------------|
-| classification | `decision_tree` | `random_forest` | `gradient_boost` |
-| regression | `linear` | `random_forest` | `gradient_boost` |
-
-Supported algorithms per type:
-
-- Classification: `linear`/`logistic` (both `LogisticRegression`), `decision_tree`, `random_forest`, `gradient_boost`, `knn`, `svm`.
-- Regression: `linear`, `decision_tree`, `random_forest`, `gradient_boost`, `knn`, `svm`.
-
----
-
-## Metadata written
-
-### `LAKESPACE_SYSTEM.ML_MODELS` (one row)
-
-| Column | Value |
-|--------|-------|
-| `model_id` | New UUID. |
-| `model_type` | `classification` / `regression`. |
-| `model_name` | The declared name. |
-| `target_column` | Declared target. |
-| `feature_columns` | JSON array. |
-| `hyperparameters` | JSON object (or `{}`). |
-| `training_sql` | **Redacted** training query. |
-| `database_name` | Request database context. |
-| `created_at` / `updated_at` | `NOW()`. |
-| `created_by` | Authenticated username. |
-
-### `LAKESPACE_SYSTEM.ML_MODEL_VERSIONS` (one row)
-
-| Column | Value |
-|--------|-------|
-| `version` | `COALESCE(MAX(version),0)+1` for this model (starts at 1). |
-| `status` | `active`. |
-| `training_rows` | Number of usable rows. |
-| `metrics` | JSON metrics object. |
-| `model_binary` | base64 joblib bundle. |
-
-`ML_MODELS` and `ML_MODEL_VERSIONS` are Duplicate Key tables (append-only); `CREATE ML_MODEL` always appends. Versioning lets the same model name accumulate versions.
+The model artifact itself is written to the managed artifact store, not to the database. Training SQL is persisted in its redacted form.
 
 ---
 
 ## Response
 
-`_execute_create_ml_model` returns a one-row `QueryResult` with these columns (`service.py:546`):
+A one-row result with these columns (`gateway_models.COLUMNS`):
 
 ```
 model_id, model_name, model_type, algorithm, version, status,
 training_rows, feature_columns, metrics
 ```
 
-`feature_columns` and `metrics` are JSON-encoded strings in the row. On success the audit row records `object_type="ml_model"`, `object_name=<model_name>`, `status="SUCCESS"`, with `rewritten_sql` set to the normalized statement. On failure the same audit shape is written with `status="ERROR"` and the exception is re-raised.
-
----
-
-## Credential handling
-
-Training SQL is a `@stage`-capable statement executed on a credential-bearing connection, so it takes all five pipeline steps (`NOVA-28`). Critical points:
-
-- The engine receives the credential-bearing form (`engine_sql`).
-- `LAKESPACE_SYSTEM.ML_MODELS.training_sql` stores the **redacted** form — no credential value ever reaches the row. Asserted by `test_ml_engine_training_sql.py::test_persistence_stores_the_redacted_form`.
+`feature_columns` and `metrics` are JSON-encoded strings.
 
 ---
 
@@ -186,22 +129,21 @@ Training SQL is a `@stage`-capable statement executed on a credential-bearing co
 
 | Action | Surface |
 |--------|---------|
-| Train via SQL | `CREATE ML_MODEL … AS SELECT …` (this document) |
+| Train via SQL | `CREATE MODEL … AS …` (this document) |
 | Train via API | `POST /api/v1/ml/train` |
-| List models | `GET /api/v1/ml/models` or `SELECT … FROM LAKESPACE_SYSTEM.ML_MODELS` |
-| Model detail / versions | `GET /api/v1/ml/models/{id}` |
-| Delete model | `DELETE /api/v1/ml/models/{id}` (also removes versions and aliases) |
+| Predict / forecast in SQL | `TABLE(PREDICT(...))`, `TABLE(FORECAST(...))` — see [04](04-ml-predict-evaluate.md) |
+| List models | `GET /api/v1/ml/models` |
+| Model detail | `GET /api/v1/ml/models/{id}` |
+| Delete model | `DELETE /api/v1/ml/models/{id}` |
+
+The ML runtime (engines, AutoML, workers) is described in [Native ML runtime](../28-native-ml-runtime.md).
 
 ---
 
 ## Verification
 
-| Claim | Test |
-|-------|------|
-| Parser extracts name/type/target/algorithm/test_size/training_sql | `test_ml_model_ddl.py::TestCreateMLModelParser::test_parse_compact_classification` |
-| Backticked identifiers, features, hyperparameters | `test_ml_model_ddl.py::test_parse_optional_features_and_hyperparameters` |
-| `CREATE TABLE` is not intercepted | `test_ml_model_ddl.py::test_detect_only_create_ml_model_prefix` |
-| Missing `AS SELECT` / `TYPE` / `TARGET` rejected | `test_ml_model_ddl.py::test_reject_*` |
-| Query service routes to ML engine, not StarRocks | `test_ml_model_ddl.py::test_query_service_routes_create_ml_model_to_ml_engine` |
-| Training SQL is guarded and `@stage`-translated | `test_ml_engine_training_sql.py::TestTrainingSqlIsGuarded`, `::TestTrainingSqlStageTranslation` |
-| Persisted training_sql is redacted | `test_ml_engine_training_sql.py::test_persistence_stores_the_redacted_form` |
+| Claim | Evidence |
+|-------|----------|
+| Property mapping and refusals | `backend/tests/unit/test_ml_gateway_models.py` |
+| Old `CREATE ML_MODEL` syntax refused | `ML_SYNTAX_REFUSED` and `is_ml_statement` in `backend/app/modules/query/native.py` (the StarRocks-era routing tests in `test_ml_model_ddl.py` are marked `starrocks_path`) |
+| Persisted training SQL is redacted | `backend/tests/unit/test_ml_engine_training_sql.py` |

@@ -17,11 +17,14 @@ Data → Meaning → Context → Understand → Investigate → Decide → Act �
           └──────────────── Reviewed improvements ────────────────────────────┘
 ```
 
-StarRocks provides the analytical query and storage foundation and authenticates
-LakeSpace users. LakeSpace owns SQL semantics, execution routing, and the intelligence
-workflow; StarRocks owns physical planning and distributed execution. The
-patched StarRocks FE always enforces Ranger access policies,
-row filters, and masks using the caller's single active role.
+One engine serves all governed data: the Rust LakeSpace engine. Its gateway
+(`lakespace-gateway`, Flight SQL) parses and plans LakeSpace SQL, reads and
+writes Iceberg tables through the Apache Polaris catalog, and enforces roles,
+privileges, row access policies, and masking policies from the LakeSpace policy
+store using the caller's single active role. LakeSpace users are authenticated
+against the user store in PostgreSQL; the app opens gateway sessions with a
+signed identity assertion. StarRocks and Apache Ranger were removed from the
+product in the W5 cutover (7 December 2026).
 
 ## Product principles
 
@@ -62,33 +65,38 @@ LakeSpace-aware SQL path to existing clients.
 | Intelligence runtime | The shared bounded engine composes agents, skills, tools, and scoped memory. |
 | Business context | Context Graph links semantic definitions, knowledge, and decision revisions; business policies govern supported decisions and actions. |
 | Semantic layer | Semantic Views define metrics, relationships, and verified queries. |
-| Data foundation | SQL, warehouse, catalog, stages, ingestion/export, ML, and StarRocks provide governed data and computation. |
-| Control plane | Security, Ranger, Quality, audit, durable metadata, and runtime coordination span the layers. |
+| Data foundation | SQL, warehouse, catalog, stages, ingestion/export, ML, and the LakeSpace engine (Iceberg tables in Polaris) provide governed data and computation. |
+| Control plane | Security (user and policy stores), Quality, audit, durable metadata, and runtime coordination span the layers. |
 
 These are product layers, not separate deployable services. The
 [README technical architecture](../README.md#architecture) shows the actual Web,
-API, MySQL proxy, SQL frontend, assistant engine, ML worker, scheduler/workers,
-StarRocks, Ranger, Redis, and storage relationships.
+API, MySQL proxy, LakeSpace gateway, Polaris, PostgreSQL, Redis, OpenSandbox,
+and object storage relationships.
 
 ## Engineering foundations
 
 - LakeSpace SQL uses the central frontend for syntax, semantic analysis, policy, and
-  execution routing. Supported `@stage` references lower to StarRocks
-  `FILES(...)` after authorization. Engine compatibility follows the pinned
-  version and tests.
+  execution routing; the gateway plans and runs the statement. Stages are
+  objects in the engine catalog, and the gateway reads and writes their files
+  with credentials issued for that stage's folder only.
 - User-facing file access uses stages and configured connection names. Stored
   credentials stay out of responses, logs, provider context, and frontend state;
   deliberate credential-entry flows are separate from stored-secret readback.
-- Durable relational LakeSpace metadata belongs in flat `LAKESPACE_SYSTEM` tables in
-  StarRocks. Redis owns sessions, caches, locks, leases, and wakeups. File/object
-  payloads use managed storage. Ranger's own policy database is separate.
+- Durable LakeSpace control metadata lives in PostgreSQL 17
+  (`lakespace_control.lakespace_meta`), together with the user store and the
+  policy store. Governed analytical data is Iceberg tables in the Polaris
+  catalog, with files in the object store. Redis owns sessions, caches, locks,
+  leases, and wakeups. File/object payloads use managed storage.
 - Console and Studio use React, Vite, and TanStack Router. Backend domains share
   the existing SQL, authorization, storage, audit, and assistant owners.
 - Execution retains principal, one active role, and security-context version.
-  Ranger is always on; there is no native-RBAC mode.
+  The gateway is the only authorization engine; there is no bypass and no
+  second authorization path in the app.
 
 See the [agent guide](../AGENTS.md) for development invariants and the
-[Ranger architecture](arch-08-ranger-authorization.md) for exact trust boundaries.
+[policy store](architecture/native-engine/POLICY_STORE.md) and
+[identity assertion](architecture/native-engine/IDENTITY_ASSERTION.md) contracts
+for exact trust boundaries.
 
 ## Current scope and rollout
 
@@ -107,8 +115,8 @@ External models and MCP services remain mutable despite pinned release contracts
 
 Use the [governed Studio operator guide](governed-studio-operations.md) for
 migrations, rollout controls, recovery, and acceptance gates. Deterministic tests
-and ordinary engine integration do not establish patched-FE Ranger enforcement,
-live-provider improvement, or complete production readiness.
+and ordinary engine integration do not establish live-provider improvement or
+complete production readiness.
 
 ## Product terminology
 
@@ -139,9 +147,9 @@ The compact product description for About/help surfaces is:
 | Semantics and context | [Intelligence foundation](28-intelligence-foundation.md) |
 | Agents | [Governed Studio](arch-15-governed-studio.md) |
 | Decisions, Actions, Outcomes, and Quality | [Governed Studio](arch-15-governed-studio.md), [operating guide](governed-studio-operations.md) |
-| Security | [Ranger architecture](arch-08-ranger-authorization.md), [Ranger runbook](29-ranger-access-control.md) |
+| Security | [Policy store](architecture/native-engine/POLICY_STORE.md), [user store](architecture/native-engine/USER_STORE.md), [identity assertion](architecture/native-engine/IDENTITY_ASSERTION.md) |
 | ML | [Native ML runtime](28-native-ml-runtime.md) |
-| State | [LAKESPACE_SYSTEM](arch-06-lakespace-system-database.md) |
+| State | [Control metadata](arch-06-lakespace-system-database.md), [metadata migrations](../backend/metadata_migrations/AGENTS.md) |
 
 The numbered module documents also contain earlier feature specifications.
 Historical plans, the [warehouse compatibility roadmap](roadmap-snowflake-parity.md),

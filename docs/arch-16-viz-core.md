@@ -21,9 +21,9 @@ authoring are kept as the record of what saved worksheets may contain.
 Studio artifacts have exactly two kinds: **chart** and **dashboard**. Both are
 backed by the viz core in `backend/app/modules/viz/`. A chart is a worksheet
 (fields on shelves, a marks card, filters and calculated fields) compiled to
-one StarRocks query; a dashboard lays chart artifacts out in zones. StarRocks
-is the only execution engine, the shared assistant loop is the only agent
-loop, and every query runs through `QueryService` under the caller's session
+one SQL query; a dashboard lays chart artifacts out in zones. The LakeSpace
+engine (the Rust gateway) is the only execution engine, the shared assistant
+loop is the only agent loop, and every query runs through `QueryService` under the caller's session
 and active role.
 
 The design follows the shelf-and-marks model of visual analysis described in
@@ -36,7 +36,7 @@ semantics only; no third-party product code or assets are used.
 | --- | --- | --- |
 | Document model | `viz/spec.py` | `WorksheetSpec`: column/row shelves of field pills, marks card (color/size/label/detail/angle), filters, sort, top-N, quick table calculations, calculated fields. `DashboardSpec`: a 24-column tiled zone layout over chart artifacts with quick filters and filter/highlight actions |
 | Calculation language | `viz/calc/` | Formulas: tokenizer and parser (`syntax.py`), function catalog (`functions.py`), type and level checker (`analyzer.py`), SQL lowering (`lower.py`) |
-| Query compiler | `viz/compiler.py` | The worksheet as one layered StarRocks `SELECT` |
+| Query compiler | `viz/compiler.py` | The worksheet as one layered `SELECT` |
 | Chart catalog | `viz/showme.py` | Show Me: chart-type requirements and ranking, and the field-placement engine that turns a chart intent into a worksheet |
 | Presentation model | `viz/presmodel.py` | Classified columns, axes, legend and totals for the renderer; computes in memory for chat results and passes engine-computed rows through |
 | Service | `viz/service.py` | Probe, compile, execute, derive a worksheet for older charts, dashboard composition (read-only) |
@@ -59,9 +59,9 @@ Calculated fields (`WorksheetSpec.calculations`: name, formula, optional
   `LAST`, `SIZE`, `RANK*`).
 
 `GET /studio/viz/calc/functions` serves the catalog with syntax and
-descriptions. Every function lowers to a StarRocks built-in verified on the
-pinned engine (for example `MEDIAN` → `PERCENTILE_CONT(CAST(x AS DOUBLE),
-0.5)`; `DATEDIFF` counts part boundaries by comparing truncated dates).
+descriptions. Every function lowers to an engine built-in (for example `MEDIAN` → `PERCENTILE_CONT(CAST(x AS DOUBLE),
+0.5)`; `DATEDIFF` counts part boundaries by comparing truncated dates). The
+lowerings were verified on StarRocks, the engine before the W5 cutover.
 
 The analyzer gives every expression a data type and an evaluation level —
 `row`, `aggregate` or `table` — and enforces the rules that make a worksheet
@@ -141,8 +141,7 @@ The authoring endpoints (`/studio/viz/compute`, `/describe`, `/calc/check`,
   caller's credentials and active role; the viz core holds no connection.
 - Formulas never reach SQL as text: they are parsed, checked and lowered;
   identifiers are backtick-quoted and validated against source columns when
-  known; string literals escape backslashes and quotes (StarRocks treats `\`
-  as an escape); numbers are validated; date parts, offsets and rank
+  known; string literals escape backslashes and quotes; numbers are validated; date parts, offsets and rank
   directions must be constants from fixed sets.
 - Source columns and calculation names cannot start with the reserved
   `__lakespace_` prefix the compiler uses for its own columns; names starting with
@@ -191,5 +190,5 @@ controls were removed with the authoring path.
 ## Out of scope
 
 Image-tile rendering, a desktop host bridge, a second execution engine, native
-connectors, and cloud-hosted AI dependencies. StarRocks and LakeSpace's assistant
-loop own those responsibilities.
+connectors, and cloud-hosted AI dependencies. The LakeSpace engine and
+LakeSpace's assistant loop own those responsibilities.

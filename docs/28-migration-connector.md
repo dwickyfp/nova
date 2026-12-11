@@ -1,17 +1,78 @@
 # Module 28: Migration Connector
 
-> **Removed (historical).** The connector copied a source StarRocks cluster
+> Move a StarRocks deployment into LakeSpace: tables, views, materialized
+> views, tasks and pipes.
+
+> **The in-app connector was removed.** It copied a source StarRocks cluster
 > into the StarRocks engine with StarRocks DDL. LakeSpace runs only its own
 > engine (owner decision, 7 December 2026), so the connector, its API, the
 > `ingestion` worker role and the Console **Migration** page were removed in
 > W5 step B1. The `lakespace_meta_ingestion` login, the `ingestion` durable-job
 > queue name and the `config_migration_*` tables remain in the applied
-> metadata migrations. This page describes the removed module.
-
-> Connect to a source StarRocks cluster, select databases, review a plan,
-> and execute the migration in `lakespace-worker`.
+> metadata migrations. Moving from StarRocks now uses the operator tools
+> below; the rest of this page describes the removed module.
 
 ---
+
+## Moving from StarRocks to LakeSpace
+
+The target is always LakeSpace: Iceberg v3 tables in the Polaris catalog,
+created through the gateway, and gateway views, tasks and pipes. The full
+runbook, type mapping and verification rules are in
+[StarRocks → Iceberg v3 table migration](architecture/native-engine/TABLE_MIGRATION.md).
+
+**Tables, views and materialized views** use the `lakespace-migrate` tool
+(`engine/crates/lakespace-migrate`). It never connects to StarRocks and never
+deletes a source: the operator exports each table once writes to it have
+stopped (its `SHOW CREATE TABLE` text, its rows as Parquet and its row count,
+listed in `manifest.json`), and the tool works from that export.
+
+```text
+lakespace-migrate plan        --export DIR
+lakespace-migrate load        --export DIR --targets FILE
+lakespace-migrate verify      --export DIR --targets FILE
+lakespace-migrate plan-views  --export DIR --names FILE
+lakespace-migrate apply-views --export DIR --names FILE --gateway URL --user NAME [--ca FILE]
+lakespace-migrate plan-tasks  --tasks FILE --names FILE
+```
+
+- `plan` maps each StarRocks table to its Iceberg v3 table and reports what
+  cannot be kept exactly.
+- `load` writes only into empty target tables that `CREATE TABLE` made
+  through the gateway; `verify` compares the targets with the export.
+- `plan-views` translates views and materialized views into LakeSpace SQL;
+  `apply-views` creates them through the gateway, signed in as `--user` (the
+  owner of the new objects) with the password in
+  `LAKESPACE_MIGRATE_PASSWORD`.
+- Each command prints its report as JSON and exits 0 when the result is
+  complete (`EXACT`, `LOADED`, `VERIFIED`, `TRANSLATED` or `APPLIED`), 2 when
+  it is `NOT_VERIFIED` or `NOT_COMPLETE`, and 1 on a refusal or error.
+
+**Tasks.** Complete SQL-only task graphs move to the gateway's task scheduler
+([Task Manager](08-task-manager.md)) with
+`python -m app.modules.task_orchestration.ownership_migration`
+(`export`, then `lakespace-migrate plan-tasks` to translate the bodies, then
+`dry-run`, `apply`, `resume`, `rollback`, `rewrite-bodies`, `restore-bodies`).
+Gateway statements run as the administrator `--actor` with `ACCOUNTADMIN`
+active.
+
+**Pipes.** The app's pipes move to gateway pipes
+([Pipe Manager](09-pipe-manager.md)) with
+`python -m app.modules.pipes.migration` (`export`, `plan`, `files`, `apply`,
+`resume`). A pipe whose `INSERT INTO t SELECT *` reads one stage path becomes
+`CREATE PIPE ... AS COPY INTO t FROM @stage ... ON_ERROR = SKIP_FILE`, and the
+files it already loaded are carried over so they are not loaded twice; a
+transformation in the `SELECT` is only reported.
+
+Not covered: the export itself (the operator runs the StarRocks statements),
+and the target's partition layout and sort order.
+
+---
+
+# Removed connector (historical)
+
+The sections below describe the removed in-app connector. Its target was the
+StarRocks engine with Ranger authorization; neither is part of LakeSpace now.
 
 ## Status
 

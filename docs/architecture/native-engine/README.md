@@ -1,8 +1,9 @@
 # Native engine
 
-Decisions and evidence for changing LakeSpace's analytical engine. StarRocks is
-the only engine in the product path; nothing in this folder describes active
-product behavior unless it says so.
+Decisions and evidence for changing LakeSpace's analytical engine. Since the W5
+cutover (owner decision, 7 December 2026) the Rust LakeSpace engine is the only
+engine in the product path; StarRocks and Ranger were removed. Records in this
+folder written before W5 describe the plan or state at the time they say.
 
 - [ADR-001: Engine strategy](ADR-001-engine-strategy.md): owner decisions and
   open questions.
@@ -35,9 +36,9 @@ product behavior unless it says so.
   UPDATE writes per format and mode (engine side; no StarRocks baseline).
 - [Roadmap gap audit](ROADMAP_GAP_AUDIT.md): verified state of M0–M6 and
   W1–W5 on `main`, conformance coverage and prioritized gaps per lane.
-- [StarRocks dependencies before W5](STARROCKS_DEPENDENCIES.md): what still
-  depends on StarRocks and Ranger, by owning lane, and what can go before
-  cutover.
+- [StarRocks dependencies before W5](STARROCKS_DEPENDENCIES.md): what
+  depended on StarRocks and Ranger before the cutover, by owning lane, and
+  what could go before it.
 - [W5 cutover execution plan](W5_CUTOVER_PLAN.md): readiness gates by
   lane, the window's ordered steps with a gate and rollback each, the point
   of no return and the rehearsals.

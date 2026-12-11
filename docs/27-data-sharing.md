@@ -1,6 +1,16 @@
 # Module 27: Data Sharing
 
-> Share data with external consumers without copying — views, exports, and catalog-based sharing.
+> Share data with other teams and external consumers — views, grants, and
+> exports.
+
+> **Implementation status.** LakeSpace has no share object (`CREATE SHARE`)
+> and no Data Sharing page. Data is shared with the gateway's own means:
+> views, grants to roles, row access and masking policies, and unloads to a
+> stage ([governance grammar](architecture/native-engine/grammar/governance.md),
+> [DDL grammar](architecture/native-engine/grammar/ddl.md) section 4). The
+> cross-cluster example that had a consumer create a StarRocks
+> `CREATE EXTERNAL CATALOG` over this deployment's Hive metastore and MinIO
+> was removed with StarRocks at the W5 cutover.
 
 ---
 
@@ -8,10 +18,9 @@
 
 | Method | Description | Use Case |
 |--------|-------------|----------|
-| **Shared Views** | Grant SELECT on views | Internal teams |
-| **Export to Stage** | Export to shared stage | External partners |
-| **External Catalog** | Consumer creates catalog pointing to your data | Cross-cluster |
-| **API Endpoint** | Query results via HTTP | Applications |
+| **Views + grants** | Grant `SELECT` on a curated view, and on what it reads, to a role | Internal teams |
+| **Export to Stage** | `COPY INTO @stage` writes files the consumer reads | External partners |
+| **SQL access** | The consumer signs in as a LakeSpace user and queries over a MySQL client or Flight SQL, under their role's grants | Applications and BI tools |
 
 ---
 
@@ -21,70 +30,46 @@
 -- Create a curated view for sharing
 CREATE VIEW shared_order_summary AS
 SELECT
-    DATE(order_date) AS order_date,
+    order_date,
     region,
     COUNT(*) AS order_count,
     SUM(amount) AS total_amount
 FROM orders
-GROUP BY 1, 2;
+GROUP BY order_date, region;
 
--- Grant access
-GRANT SELECT ON shared_order_summary TO USER partner_user;
-GRANT SELECT ON shared_order_summary TO ROLE partner_role;
+-- Grant access to a role, and the role to a user
+GRANT SELECT ON VIEW shared_order_summary TO ROLE partner_role;
+GRANT SELECT ON TABLE orders TO ROLE partner_role;
+GRANT ROLE partner_role TO USER partner_user;
 ```
 
-## Export to Shared Stage
+- A plain view has **invoker rights**: the reader needs a grant on the view
+  and on every object it reads, and those objects' row filters and masks
+  apply to the reader's role. A view never widens access.
+- `SECURE VIEW` (owner rights, so a reader needs only the view) is not
+  available yet (`LAKESPACE_FEATURE_UNSUPPORTED`). To hide rows or columns of
+  the source from a consumer, put a row access policy or masking policy on
+  the source table.
+- Privileges are granted to roles, never directly to users.
+
+## Export to a Stage
 
 ```sql
--- Export to partner stage
-INSERT INTO @partner_stage.exports.order_report.parquet
-SELECT * FROM shared_order_summary
-WHERE order_date >= '2026-01-01';
-
--- Partner can read from their stage
--- (stage configured with partner's storage credentials)
+COPY INTO @partner_exports/order_report/
+FROM (
+  SELECT * FROM shared_order_summary
+  WHERE order_date >= '2026-01-01'
+)
+FORMAT = (TYPE = PARQUET);
 ```
 
-## Cross-Cluster Sharing (External Catalog)
-
-```sql
--- Consumer creates catalog pointing to shared data
-CREATE EXTERNAL CATALOG shared_data_from_lakespace
-PROPERTIES(
-    "type" = "hive",
-    "hive.metastore.uris" = "thrift://lakespace-hms:9083",
-    "aws.s3.endpoint" = "http://lakespace-minio:9000",
-    "aws.s3.access_key" = "***",
-    "aws.s3.secret_key" = "***"
-);
-
--- Consumer queries shared data
-SELECT * FROM shared_data_from_lakespace.analytics.order_summary;
-```
-
----
-
-## LakeSpace UI
-
-```
-┌─ Data Sharing ──────────────────────────────────────────┐
-│                                                          │
-│  [Shared Views] [Shared Stages] [External Access]        │
-│                                                          │
-│  ── Shared Views ──                                      │
-│  View Name             Access To      Last Accessed      │
-│  order_summary         partner_user   2 hours ago        │
-│  customer_analytics    analyst_role   15 min ago         │
-│  revenue_report        exec_team      1 day ago          │
-│                                                          │
-│  ── Shared Stages ──                                     │
-│  Stage Name            Partner        Files   Last Sync  │
-│  partner_acme_stage    Acme Corp      12      1h ago     │
-│  partner_beta_stage    Beta Inc       5       3h ago     │
-│                                                          │
-│  [+ Create Shared View]  [+ Create Shared Stage]         │
-└──────────────────────────────────────────────────────────┘
-```
+- Needs `WRITE` on the stage; the query reads as your role would, with its
+  row filters and masks ([Data Export](16-data-export.md)).
+- Unloads go to an internal stage. An external stage
+  ([Stage Manager](04-stage-manager.md)) is read-only, so LakeSpace cannot
+  write into a partner's own bucket.
+- Give a consumer who is a LakeSpace user `READ` on the stage to `LIST`,
+  `GET` or query the files.
 
 ---
 
@@ -92,8 +77,8 @@ SELECT * FROM shared_data_from_lakespace.analytics.order_summary;
 
 | Control | Implementation |
 |---------|---------------|
-| Access control | StarRocks GRANT/REVOKE on views |
-| Data masking | Apply masking policies before sharing |
-| Row filtering | Apply row access policies before sharing |
-| Audit | Log all access to shared objects in LAKESPACE_SYSTEM.AUDIT_LOG |
-| Encryption | Data encrypted at rest (storage) and in transit (TLS) |
+| Access control | `GRANT` / `REVOKE` to roles in the gateway's policy store |
+| Data masking | Masking policies on the source columns |
+| Row filtering | Row access policies on the source tables |
+| Audit | Every governed action and every refusal produces a redacted audit event; app actions go to the PostgreSQL audit log |
+| Encryption | Gateway connections use TLS; data at rest as the object store is configured |

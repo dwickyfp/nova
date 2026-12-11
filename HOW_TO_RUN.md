@@ -16,7 +16,8 @@ development di bawah tetap memakai stack yang ada, tanpa membuat stack duplikat.
 
 Komponen development:
 
-- Infrastructure: PostgreSQL 17, StarRocks, Ranger, Redis, dan object storage
+- Infrastructure: PostgreSQL 17 untuk metadata, LakeSpace engine (gateway,
+  katalog Polaris dan lake), Redis, dan object storage
 - Web API: port `8000`; query API: `8001`; proxy MySQL: `4406`
 - Scheduler serta worker task, ML, notebook, automation, Autopilot,
   maintenance, dan outbox berjalan sebagai proses terpisah
@@ -25,8 +26,8 @@ Komponen development:
 Untuk workflow Studio baru, baca [arsitektur governed Studio](docs/arch-15-governed-studio.md)
 dan [panduan migrasi/acceptance](docs/governed-studio-operations.md).
 Workflow Studio aktif melalui route normal; prerequisite provider, consent dan
-isolasi executor tetap berlaku. Uji metadata dan gate patched-FE Ranger memakai
-bukti terpisah. Suite seed/fault hanya dijalankan di CI atau target disposable
+isolasi executor tetap berlaku. Uji metadata dan gate governance di gateway
+(policy store) memakai bukti terpisah. Suite seed/fault hanya dijalankan di CI atau target disposable
 yang sudah disetujui, tanpa membuat stack duplikat di device ini.
 
 ## Prasyarat
@@ -60,73 +61,93 @@ cd "$(git rev-parse --show-toplevel)"
 
 ## 1. Jalankan Infrastructure
 
-Backend LakeSpace membutuhkan StarRocks, Redis, dan object storage sebelum dapat
-berjalan. Untuk instalasi pertama, siapkan file environment; pertahankan file
-yang sudah ada bila stack sedang berjalan.
+LakeSpace memakai satu engine: LakeSpace engine berbasis Rust di `engine/`,
+yang dilayani gateway Flight SQL `lakespace-gateway`. StarRocks dan Apache
+Ranger sudah dihapus dari produk dan dari file Compose sejak cutover W5
+(keputusan owner, 7 Desember 2026). Tabel disimpan sebagai tabel Iceberg di
+katalog Polaris, dengan datanya di object store. Gateway menegakkan role,
+hierarki role, privilege, row access policy dan masking policy; aplikasi
+membuka sesi gateway dengan identity assertion, tanpa password user
+([IDENTITY_ASSERTION.md](docs/architecture/native-engine/IDENTITY_ASSERTION.md)).
+
+Stack lokal ada di `docker/docker-compose-engine.yml`:
+
+| Bagian | Service | Isi |
+|---|---|---|
+| Default | `redis`, `object-store`, `object-store-init`, `opensandbox-server` | Redis, object storage RustFS untuk stage dan payload (bucket `stages`, `exports`, `temp`), dan server OpenSandbox untuk runtime notebook |
+| Profile `lakespace-engine` | `lakespace-catalog-db`, `lakespace-lake`, `lakespace-lake-init`, `lakespace-polaris-bootstrap`, `lakespace-polaris`, `lakespace-engine-bootstrap`, `lakespace-gateway` | LakeSpace engine: PostgreSQL 17 untuk Polaris dan database engine, lake RustFS dengan STS, katalog Iceberg REST Polaris 1.9.1, bootstrap sekali jalan, dan gateway |
+| Profile `app` | `lakespace-backend`, `lakespace-worker`, `lakespace-ml-worker`, `lakespace-notebook-worker`, `lakespace-automation-worker`, `lakespace-autopilot-worker`, `lakespace-maintenance-worker`, `lakespace-outbox-worker` | Backend dan worker sebagai container. Untuk development, proses ini biasanya dijalankan di host lewat `./dev.sh` (bagian 2) |
+| Profile `catalog-test` | `catalog-test-postgres` | Sumber PostgreSQL sekali pakai untuk acceptance katalog |
+
+PostgreSQL 17 untuk metadata LakeSpace (database `lakespace_control`, schema
+`lakespace_meta`) tidak ada di file ini. Operator menyiapkannya terpisah dan
+memasang schema dengan migrator sekali jalan
+([panduan metadata](backend/metadata_migrations/AGENTS.md)); startup tidak
+membuat tabel metadata.
+
+Untuk instalasi pertama, siapkan file environment; pertahankan file yang
+sudah ada bila stack sedang berjalan.
 
 ```bash
 cd docker
 cp .env.example .env
 ```
 
+Selain nilai di `.env.example`, isi juga:
+
+- `LAKESPACE_OPENSANDBOX_API_KEY`: wajib untuk `opensandbox-server`.
+- `LAKESPACE_SECRET_KEY` dan `LAKESPACE_FERNET_KEY`: wajib untuk service
+  profile `app`.
+- Secret LakeSpace engine. Bootstrap berhenti bila salah satunya kosong, dan
+  tidak ada yang mencetak secret:
+
+  | Variabel | Untuk |
+  |---|---|
+  | `LAKESPACE_CATALOG_DB_ADMIN_PASSWORD`, `LAKESPACE_POLARIS_OWNER_PASSWORD`, `LAKESPACE_POLARIS_APP_PASSWORD` | Admin database katalog, pemilik schema Polaris dan login server Polaris |
+  | `LAKESPACE_ENGINE_DB_OWNER_PASSWORD`, `LAKESPACE_ENGINE_DB_APP_PASSWORD` | Pemilik migrasi database engine dan login gateway |
+  | `LAKESPACE_POLARIS_ROOT_SECRET`, `LAKESPACE_POLARIS_TOKEN_KEY` | Root principal realm Polaris (hanya untuk bootstrap) dan penandatanganan token |
+  | `LAKESPACE_LAKE_ROOT_PASSWORD`, `LAKESPACE_POLARIS_S3_ACCESS_KEY`, `LAKESPACE_POLARIS_S3_SECRET_KEY` | Login root lake dan user storage Polaris |
+  | `LAKESPACE_ASSERTION_SIGNING_KEY`, `LAKESPACE_ASSERTION_KEY_ID` | Kunci identity assertion aplikasi; gateway hanya menerima bagian publiknya |
+
+Detail service, TLS, nama database engine dan nama Polaris ada di
+[docker/lakespace-engine/README.md](docker/lakespace-engine/README.md).
+
+Di Compose development, bootstrap tidak menerima `LAKESPACE_POLICY_STORE_DSN`,
+sehingga gateway tidak membaca policy store dan memakai file policy operator
+(`LAKESPACE_ENGINE_POLICY_FILE`). File default
+`docker/lakespace-engine/policy.example.json` tidak memuat user, jadi gateway
+menolak setiap identitas sampai file policy yang berisi user dan role
+dipasang. Template produksi di
+[deploy/production](deploy/production/README.md) menghubungkan gateway ke
+policy store di `lakespace_meta`
+([POLICY_STORE.md](docs/architecture/native-engine/POLICY_STORE.md)).
+
 Untuk stack baru, setelah konfigurasi lengkap:
 
 ```bash
-docker compose -f docker-compose-engine.yml up -d
+docker compose -f docker-compose-engine.yml --profile lakespace-engine up -d
 ```
 
 Untuk stack yang sudah berjalan, gunakan nama project dan seluruh file Compose
 yang tercatat pada `docker compose ls`.
 
-Versi engine yang di-pin adalah **StarRocks 4.1.4** (commit `4a9848e`), naik dari
-4.1.1 pada NOVA-51. Bila volume data dari stack 4.1.1 masih ada, StarRocks
-melakukan upgrade metadata otomatis saat FE pertama kali start; tidak ada langkah
-manual yang diperlukan untuk skema LakeSpace.
-
-### Catatan migrasi: timestamp Parquet `isAdjustedToUTC=false`
-
-Perubahan ini masuk di 4.1.3 (StarRocks #73674) dan karena itu aktif pada engine
-4.1.4 yang di-pin: `FILES()` dan broker/stream load **tidak lagi menerapkan
-pergeseran timezone sesi** ke kolom `INT64` Parquet yang bertanda
-`isAdjustedToUTC=false`. Nilai tersebut dimuat sebagai *wall-clock* apa adanya.
-
-Konsekuensinya untuk data stage yang sudah ada:
-
-- Baris yang dimuat **sebelum** upgrade dapat berbeda dari baris yang dimuat
-  **sesudahnya** untuk kolom waktu jenis ini. Jika sesi saat load bukan UTC,
-  nilai lama tergeser sebesar offset zona sesi; nilai baru tidak.
-- Bila tabel hasil load tersebut di-join atau dibandingkan dengan data yang
-  dimuat ulang, selisihnya akan tampak sebagai pergeseran jam, bukan error.
-- Untuk rekonsiliasi, muat ulang file stage yang terdampak setelah upgrade
-  dengan sesi `SET time_zone = 'UTC'`, atau bandingkan memakai offset yang
-  didokumentasikan; jangan menganggap nilai lama dan baru setara.
-- Regresi ini dikunci oleh `backend/tests/integration/test_engine_4_1_4_regressions.py`.
-
-Fixture Parquet `backend/tests/integration/fixtures/utc_flag_false_int64_ts.parquet`
-berisi kolom `id` (INT) dan `ts` (INT64 microseconds, `isAdjustedToUTC=false`)
-dengan nilai wall-clock `2024-01-02 03:04:05` dan `2024-01-02 04:05:06`. Suite
-meng-upload fixture ini sendiri ke `stages/LAKESPACE_ANALYTICS/public/fixtures/`, jadi
-tidak ada langkah unggah manual. Bila fixture di-regenerate, ubah juga konstanta
-`FIXTURE_TS_ROWS` di file test agar assertion tetap cocok (lihat komentar di
-`test_engine_4_1_4_regressions.py:43-46`).
-
-Tunggu hingga seluruh container sehat:
+Tunggu hingga seluruh container sehat dan service bootstrap selesai:
 
 ```bash
-docker compose -f docker-compose-engine.yml ps
+docker compose -f docker-compose-engine.yml --profile lakespace-engine ps -a
 ```
 
-Container utama yang seharusnya aktif:
-
-- `lakespace-starrocks-fe`
-- `lakespace-starrocks-be`
-- `lakespace-object-store` (RustFS, object storage S3-compatible)
-- `lakespace-redis`
+Service yang seharusnya berjalan dan sehat: `redis`, `object-store`,
+`opensandbox-server`, `lakespace-catalog-db`, `lakespace-lake`,
+`lakespace-polaris` dan `lakespace-gateway`. Service sekali jalan
+(`object-store-init`, `lakespace-lake-init`, `lakespace-polaris-bootstrap`,
+`lakespace-engine-bootstrap`) harus selesai dengan exit code 0. Gateway baru
+start setelah `lakespace-engine-bootstrap` selesai.
 
 Pantau proses startup bila diperlukan:
 
 ```bash
-docker compose -f docker-compose-engine.yml logs -f
+docker compose -f docker-compose-engine.yml --profile lakespace-engine logs -f
 ```
 
 Tekan `Ctrl+C` untuk keluar dari tampilan log. Container akan tetap berjalan.
@@ -134,24 +155,24 @@ Tekan `Ctrl+C` untuk keluar dari tampilan log. Container akan tetap berjalan.
 ### Verifikasi infrastructure
 
 ```bash
-docker compose -f docker-compose-engine.yml ps starrocks-fe
-curl http://localhost:8040/api/health
+docker compose -f docker-compose-engine.yml --profile lakespace-engine ps lakespace-gateway
+docker compose -f docker-compose-engine.yml --profile lakespace-engine logs --tail 50 lakespace-engine-bootstrap
 ```
 
-Kolom `STATUS` untuk `starrocks-fe` harus `healthy`. Port FE (HTTP 8030, RPC
-9020, Arrow Flight 9408) tidak dipublikasikan ke host, karena jalur itu
-melewati guard, aturan role dan audit LakeSpace. Akses data selalu lewat LakeSpace.
+Kolom `STATUS` untuk `lakespace-gateway` harus `healthy`. Healthcheck-nya
+membaca `/ready` gateway di dalam container. Gateway, Polaris, database katalog
+dan lake tidak dipublikasikan ke host; akses data selalu lewat LakeSpace.
 
 Alamat development:
 
 | Service | Address |
 |---|---|
-| StarRocks FE | tidak dipublikasikan (hanya jaringan Docker) |
-| StarRocks MySQL | `127.0.0.1:29030`, hanya dengan override `docker/docker-compose.dev.yml` |
-| StarRocks BE | `http://localhost:8040` |
+| LakeSpace gateway | `grpc+tls://lakespace-gateway:32010`, hanya jaringan Docker |
+| Polaris, database katalog, lake | tidak dipublikasikan (hanya jaringan Docker) |
 | Object Storage API | `http://localhost:9000` |
 | Object Storage Console | `http://localhost:9001` |
 | Redis | `localhost:6379` |
+| OpenSandbox server | `http://127.0.0.1:8090` |
 
 ---
 
@@ -218,12 +239,46 @@ Salin masing-masing hasilnya ke `SECRET_KEY` dan `FERNET_KEY` pada
 `backend/.env`. Backend menolak start bila salah satunya kosong atau masih
 memakai nilai contoh.
 
+### Hubungkan ke LakeSpace gateway
+
+Web, query, proxy MySQL, scheduler dan worker (kecuali outbox) menjalankan SQL
+di gateway dan menunggu gateway siap saat start. Proses menolak start bila
+konfigurasi gateway belum lengkap; pesan error menyebut nama setting, bukan
+nilainya. Isi di `backend/.env`:
+
+```dotenv
+LAKESPACE_GATEWAY_LOCATION=grpc+tls://lakespace-gateway:32010
+# CA dari volume state engine (lakespace_engine_state), file tls/ca.crt
+LAKESPACE_GATEWAY_TLS_ROOT_CERTS=/path/ke/ca.crt
+# Sama dengan nilai di docker/.env yang dipakai bootstrap engine
+LAKESPACE_ASSERTION_SIGNING_KEY=<base64 standar dari 32 byte private key Ed25519>
+LAKESPACE_ASSERTION_KEY_ID=<kid>
+# Sertifikat dan key proxy MySQL dari volume yang sama (tls/proxy.crt, tls/proxy.key)
+PROXY_TLS_CERT_FILE=/path/ke/proxy.crt
+PROXY_TLS_KEY_FILE=/path/ke/proxy.key
+```
+
+- `grpc://` tanpa TLS hanya diterima untuk gateway di loopback; alamat lain
+  wajib `grpc+tls://`.
+- Sertifikat gateway diterbitkan bootstrap untuk nama `lakespace-gateway`,
+  `localhost` dan `127.0.0.1`. Gateway tidak memiliki port host, dan repository
+  ini tidak menyediakan override Compose yang mempublikasikannya. Proses yang
+  berjalan di host (`./dev.sh`) harus bisa menjangkau port 32010 gateway lewat
+  salah satu nama tersebut; caranya bergantung pada setup Docker Anda.
+- Aplikasi menandatangani identity assertion dengan
+  `LAKESPACE_ASSERTION_SIGNING_KEY`; bootstrap memberi gateway kunci publiknya
+  di bawah `LAKESPACE_ASSERTION_KEY_ID`. Gateway memeriksa user dan role yang
+  dibawa assertion, jadi tidak ada password user yang dikirim ke engine.
+- Proxy MySQL di LakeSpace engine hanya menerima login
+  `caching_sha2_password` lewat TLS dan tidak start tanpa
+  `PROXY_TLS_CERT_FILE` dan `PROXY_TLS_KEY_FILE`.
+
 > Konfigurasi di atas hanya contoh untuk development lokal. Jangan gunakan
 > secret development di production.
 
 Setting runtime yang dulu berprefiks `NOVA_` sekarang memakai `LAKESPACE_`, <!-- rebrand-r8: keep -->
 misalnya `LAKESPACE_PROCESS_ROLE`, `LAKESPACE_METADATA_HOST` dan
-`LAKESPACE_ENGINE`. Nama lama tidak dibaca lagi. Proses menolak start bila
+`LAKESPACE_GATEWAY_LOCATION`. Nama lama tidak dibaca lagi. Proses menolak start bila
 environment atau `.env` masih memuatnya, dan pesannya menyebut setiap key lama
 beserta penggantinya. Ganti nama key di file env dan di deployment file tanpa
 mengubah nilainya:
@@ -264,7 +319,7 @@ yang sama.
 Perintah masing-masing proses hanya untuk diagnosis atau supervision terpisah;
 `./dev.sh` menjalankannya bersama dengan environment yang sesuai.
 
-`python -m app.worker` menjalankan supervisor lokal dengan delapan child process.
+`python -m app.worker` menjalankan supervisor lokal dengan tujuh child process.
 Jika salah satu child keluar, supervisor menghentikan yang lain dan keluar dengan
 status gagal. SIGINT/SIGTERM diteruskan; setelah 40 detik child yang belum berhenti
 dihentikan paksa. Setiap role memiliki pool dan event loop sendiri. Untuk container
@@ -291,8 +346,9 @@ Outbox hanya memerlukan PG dan Redis. Untuk service container development,
 `LAKESPACE_METADATA_OUTBOX_PASSWORDS` berisi JSON dengan satu login `lakespace_meta_outbox`;
 `LAKESPACE_METADATA_CERT_DIR` menyediakan `ca.crt`. Host, port, schema version dan
 epoch memakai pengaturan metadata deployment yang sudah tervalidasi. Tanpa
-schema/epoch tersebut startup menolak berjalan. Service ini tidak mendapat
-kredensial StarRocks, Ranger, storage, session, atau kunci enkripsi aplikasi.
+schema/epoch tersebut startup menolak berjalan. Service ini tidak membuka pool
+engine dan tidak mendapat kredensial engine, storage, session, atau kunci
+enkripsi aplikasi.
 Ini wiring development; acceptance Compose produksi satu file tetap terpisah.
 
 `LAKESPACE_PROCESS_ROLE` bernilai `all` (default), `web`, atau `query`. Setiap peran
@@ -365,8 +421,8 @@ Pengaturan beban, semuanya per proses:
 | `PROXY_MAX_ROWS` | `0` (tanpa batas) | Batas baris per statement lewat proxy. Hasil yang melebihi batas ditolak, tidak dipotong. |
 | `LLM_GATEWAY_MAX_CONCURRENCY` | `32` | Panggilan provider LLM yang diteruskan sekaligus untuk fungsi `AI_*`; sisanya menunggu. |
 
-Angka kapasitas implementasi audit StarRocks sebelumnya tidak berlaku untuk
-port PostgreSQL ini. Audit sukses bergabung dengan transaksi metadata pemanggil
+Angka kapasitas implementasi audit lama (di StarRocks, yang sudah dihapus)
+tidak berlaku untuk audit di PostgreSQL ini. Audit sukses bergabung dengan transaksi metadata pemanggil
 yang identitasnya cocok; penolakan dan kegagalan dicatat dalam transaksi
 terpisah. Pemisahan proses belum membuktikan replica safety. Perintah scale di
 atas menjelaskan wiring Compose lama, bukan acceptance scaling hasil refactor;
@@ -386,22 +442,30 @@ mendapat pesan bahwa worker tidak berjalan. `GET /api/v1/ml/jobs/{job_id}`
 menampilkan status job kepada sesi yang mengantrekannya. Pemanggil tanpa sesi
 (tool agent, feature store) tetap melatih di proses yang menerima request.
 
-### Fungsi `AI_*` lewat gateway internal
+### Fungsi `AI_*` lewat API internal
 
-Body fungsi `AI_*` di StarRocks tidak lagi memuat API key provider. Fungsi
-memanggil `<LLM_GATEWAY_URL>/api/v1/internal/llm/chat/completions` dengan token
-yang hanya menunjuk satu alias; LakeSpace yang menambahkan key provider, menentukan
-model, dan mencatat pemakaian token di metadata PG (terlihat
-di AI Monitoring sebagai "Measured AI function tokens").
+Di LakeSpace engine, fungsi `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`,
+`AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE` dan `AI_FILTER` dijalankan
+gateway. Gateway mengirim baris-barisnya per batch ke API internal aplikasi
+(`POST /api/v1/internal/llm/functions/{function_type}`) bersama user, role
+aktif dan query ID statement pemanggil. LakeSpace memilih alias, model dan
+prompt, menambahkan key provider, dan mencatat pemakaian token di metadata PG
+(terlihat di AI Monitoring sebagai "Measured AI function tokens"). Engine hanya
+menyimpan alamat API ini dan token layanan internal, dan membatasi baris,
+token, request paralel dan waktu per statement.
 
-- `LLM_GATEWAY_URL` harus bisa dijangkau dari setiap BE StarRocks. Default
-  `http://host.docker.internal:8000` cocok untuk backend di host dan engine di
-  Docker; compose memakai nama service internal.
-- Token berlaku selama alias ada dan `SECRET_KEY` tidak berubah. Mengganti
-  `SECRET_KEY` mematikan semua token; fungsi didaftarkan ulang saat web start.
-- Engine tidak memberi tahu siapa yang menjalankan SQL, jadi pemakaian tercatat
-  per fungsi dan alias, bukan per user.
-- Saat start, fungsi yang sudah sesuai tidak di-drop dan dibuat ulang.
+- Gateway memakai API ini hanya bila `lakespace-engine-bootstrap` mendapat
+  `LAKESPACE_AI_ENDPOINT` dan `LAKESPACE_AI_TOKEN_FILE`. Profile
+  `lakespace-engine` di Compose development tidak meneruskan kedua variabel
+  itu; template produksi mengisinya. Backend memeriksa token tersebut terhadap
+  `LAKESPACE_INTERNAL_TOKEN`.
+- Fungsi tanpa alias terpilih menjawab `404`. Alias, model atau provider yang
+  dimatikan administrator menjawab `403`, dan gateway meneruskan alasannya ke
+  pemanggil SQL.
+- Setiap batch, dijawab atau ditolak, tercatat di audit atas nama pemanggil
+  (`AI_FUNCTION`), tanpa isi baris atau jawaban provider.
+- `LLM_GATEWAY_URL` dan route `/api/v1/internal/llm/chat/completions` berasal
+  dari jalur StarRocks lama; gateway LakeSpace tidak memakainya.
 
 ### Provider LLM lokal
 
@@ -463,18 +527,20 @@ Dashboard, chart dan dataset adalah dokumen native LakeSpace
 ([arsitektur](docs/arch-19-studio-dataviz.md)); tidak ada service tambahan
 yang perlu dijalankan selain backend dan frontend. Di Studio, tab **Dataviz**
 membuka daftar dashboard native di samping panel **Assistant**. Setiap query
-chart berjalan dengan login dan role aktif penonton, jadi filter dan mask
-Ranger tetap berlaku. Panduan pemakaian ada di `/docs` bagian **Dataviz**.
+chart berjalan dengan login dan role aktif penonton, jadi row access policy dan
+masking policy yang ditegakkan gateway tetap berlaku. Panduan pemakaian ada di `/docs` bagian **Dataviz**.
 
 Apache Superset (dulu di `/bi`) sudah dihapus sejak 2026-11-16
 ([catatan historis](docs/arch-17-superset.md)). Variabel `SUPERSET_*` dan
 `NOVA_SUPERSET_SERVICE_TOKEN` di `docker/.env` lama tidak dipakai lagi dan <!-- rebrand-r8: keep -->
 boleh dihapus.
 
-Snapshot engine lama bukan backup lengkap control plane PG. Backup deployment
-harus mencakup PG LakeSpace, database Ranger, StarRocks dan payload storage
-dengan recovery manifest yang cocok. Pengujian restore dan salinan di luar host
-memiliki gate tersendiri; jangan menganggap snapshot StarRocks memulihkan PG LakeSpace.
+Backup engine bukan backup lengkap control plane PG. Backup deployment harus
+mencakup PG LakeSpace (`lakespace_control`), database katalog dan database
+engine, lake, serta payload storage dengan recovery manifest yang cocok
+([recovery drill](engine/README.md#run-a-recovery-drill)). Pengujian restore dan
+salinan di luar host memiliki gate tersendiri; jangan menganggap backup engine
+memulihkan PG LakeSpace.
 
 ### LakeSpace Notebook di Workspaces
 
@@ -553,7 +619,7 @@ uv run python -m app.scheduler
 ```
 
 Prasyarat: authority PG terpasang dan epoch aktif, login scheduler benar,
-StarRocks dan Redis dapat dijangkau. Startup tidak membuat tabel metadata.
+gateway LakeSpace dan Redis dapat dijangkau. Startup tidak membuat tabel metadata.
 
 Setting yang dibutuhkan (default sudah cukup untuk development):
 
@@ -562,8 +628,8 @@ REDIS_URL=redis://:lakespace_redis_2026@localhost:6379/0
 
 SCHEDULER_POLL_INTERVAL_SECONDS=15
 SCHEDULER_LEADER_LOCK_TTL_SECONDS=60
-# Kosongkan (default) agar scheduler membaca timezone dari engine lewat
-# SELECT @@time_zone. Isi hanya untuk override.
+# Kosongkan (default) agar scheduler memakai timezone sesi engine yang
+# dikonfirmasi gateway. Isi hanya untuk override.
 # SCHEDULER_ENGINE_TIMEZONE=Asia/Jakarta
 
 TASK_STREAM_KEY=lakespace:tasks:graph_runs
@@ -572,14 +638,16 @@ TASK_STREAM_MAXLEN=10000
 ```
 
 Secara default `SCHEDULER_ENGINE_TIMEZONE` **kosong**, artinya scheduler
-menanyakan timezone session ke engine sendiri (`SELECT @@time_zone`). Ini penting:
+memakai timezone sesi engine. LakeSpace memasang `LAKESPACE_TIMEZONE` (default
+`Asia/Jakarta`) pada setiap sesi gateway, dan gateway mengonfirmasi zona itu
+saat readiness. Ini penting:
 Timestamp PG memiliki timezone; hasil import mempertahankan instant berdasarkan
 provenance writer dan clock binding yang telah ditinjau. Timezone engine masih
 diperiksa untuk nilai engine tanpa timezone dan ekspresi SQL. Jangan mengganti
 clock binding historis dengan timezone host saat ini.
 
 Bila variabel ini **diisi**, saat start scheduler memverifikasinya terhadap
-`@@time_zone` dan **menolak start** bila tidak cocok (offset seperti `+07:00`
+timezone engine tersebut dan **menolak start** bila tidak cocok (offset seperti `+07:00`
 diterima sebagai sinonim zona IANA yang cocok). Override yang salah akan
 menggeser semua anchor interval — kelalaian yang menjadi dasar NOVA-39 — jadi
 lebih baik gagal saat start daripada diam-diam salah.
@@ -599,8 +667,12 @@ docker exec -it lakespace-redis redis-cli -a lakespace_redis_2026 XLEN lakespace
 
 `lakespace-worker` adalah proses terpisah yang mengonsumsi job graph-run dari Redis
 Streams, mengklaim job durable, mengeksekusi node DAG yang siap, dan memajukan
-state graph di PG. Eksekusi memakai **delegate-first**: `SUBMIT TASK` dikirim pada
-koneksi user pemilik task, sehingga RBAC StarRocks ditegakkan engine.
+state graph di PG. Setiap node SQL berjalan sebagai statement pada sesi gateway
+LakeSpace: run manual memakai sesi user yang memicunya, sedangkan run terjadwal
+memakai service principal worker yang bertindak sebagai pemilik task di bawah
+role task tersebut. Gateway memeriksa role dan privilege setiap statement;
+LakeSpace tidak mengganti role dan tidak memakai identitas layanan sebagai
+pengganti pemilik task.
 
 Untuk satu proses task (replikanya berbagi stream lewat consumer group):
 
@@ -612,10 +684,15 @@ uv run python -m app.worker --role task
 Prasyarat:
 
 - Authority PG dan epoch aktif, dengan login task yang sesuai.
-- StarRocks, Ranger dan Redis dapat dijangkau.
-- Akun eksekusi role dan akun impersonasi worker sudah dikonfigurasi sesuai
-  panduan akses. Worker memeriksa identitas serta role yang diotorisasi;
-  tidak menggunakan root sebagai pengganti pemilik task.
+- Gateway LakeSpace dan Redis dapat dijangkau. Setiap role menunggu gateway
+  dan Redis siap paling lama 180 detik saat start, lalu keluar bila belum siap.
+- Akun impersonasi worker (`WORKER_IMPERSONATION_USER`,
+  `WORKER_IMPERSONATION_PASSWORD`, `WORKER_IMPERSONATION_ROLE`) sudah diisi.
+  Role `task` dan `automation` menolak start tanpa ketiganya atau dengan akun
+  `root`/`lakespace_admin`. Role worker itu memerlukan grant
+  `IMPERSONATE` atas setiap pemilik task di policy store
+  (`GRANT IMPERSONATE ON USER <user> TO ROLE <role>`,
+  [POLICY_STORE.md](docs/architecture/native-engine/POLICY_STORE.md)).
 
 Setting yang dibutuhkan (default sudah cukup untuk development):
 
@@ -649,13 +726,18 @@ Catatan operasional:
   oleh reconciler, bukan dipercaya. Tidak ada pekerjaan yang hilang permanen.
 - **Tanpa credential di mana pun.** Tidak ada password di `CONFIG_TASK*`,
   stream, atau log; hanya id, state, dan timing.
-- Eksekusi dinilai terhadap `information_schema.task_runs` milik engine:
-  `SUBMIT TASK` di-follow polling sampai run selesai. Tidak ada completion hook.
+- Hasil node SQL adalah hasil statement-nya di gateway. Script task
+  (`BEGIN … END` atau `$$ … $$`) dijalankan statement demi statement dan
+  berhenti pada kegagalan pertama; statement yang sudah berjalan tidak
+  di-rollback.
 
-### Semantik runtime `CREATE TASK` (NOVA-54)
+### Semantik runtime `CREATE TASK`
 
-Task yang dibuat lewat surface LakeSpace (`CREATE TASK … AFTER / FINALIZE / WHEN /
-OVERLAP_POLICY / SCHEDULE`) dieksekusi worker dengan aturan berikut. Detail
+Di LakeSpace engine, gateway mem-parse setiap statement task. `CREATE TASK`
+biasa dengan body SQL menjadi task milik gateway. Scheduler aplikasi menyimpan
+dan menjalankan task dengan body Python, task yang `AFTER` task aplikasi
+(graph campuran), serta `ALTER`, `DROP` dan `EXECUTE TASK` atas task-task itu.
+Task milik scheduler aplikasi dieksekusi worker dengan aturan berikut. Detail
 lengkap + alasan keputusan ada di `docs/08-task-manager.md` § Runtime semantics.
 
 - **`AFTER`** — urutan dependency biasa; join menunggu **semua** parent.
@@ -691,11 +773,16 @@ Amati graph dan node run lewat read API berikut serta audit LakeSpace.
 Metadata PG tidak tersedia melalui SQL pengguna; salinan `LAKESPACE_SYSTEM`
 sebelum cutover tidak mencerminkan aktivitas runtime baru.
 
-### Read API orkestrasi (NOVA-54)
+### Read API orkestrasi
 
-Metadata orkestrasi (graph, edge, run) bisa dibaca lewat HTTP, **read-only**.
-Ini berbeda dari `/api/v1/tasks` yang membaca surface task **native StarRocks**;
-tanpa endpoint ini task hasil `CREATE TASK` tidak terlihat dari UI.
+Halaman Tasks memakai `/api/v1/task-orchestration`. Route lama `/api/v1/tasks`
+membungkus surface task native StarRocks; di LakeSpace engine route itu selalu
+menjawab `501` dan meminta SQL dijalankan di worksheet.
+
+Graph di read API ini mencakup graph scheduler aplikasi dan task milik gateway.
+Task gateway dibaca dengan `SHOW TASKS` dan `SHOW TASK RUNS` di sesi gateway
+pemanggil dengan role aktifnya, jadi gateway yang menentukan task dan run mana
+yang terlihat; `graph_id`-nya adalah `database.schema.name` task root.
 
 ```bash
 # Daftar graph + root task, jumlah node, jadwal, overlap policy, run terakhir
@@ -716,10 +803,11 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 ```
 
 Endpoint memakai prefix yang sama dengan API lain; ganti `localhost:8000` dengan
-host backend Anda. Otorisasi ditegakkan di backend: pemanggil hanya melihat graph
-yang **setiap** task di dalamnya ia miliki (`created_by`); role admin melihat
-semuanya. `graph_id` yang tidak dikenal **atau** bukan milik pemanggil sama-sama
-`404`. Body task tidak pernah dikembalikan, dan `error_message` di-redact.
+host backend Anda. Untuk graph scheduler aplikasi, otorisasi ditegakkan di
+backend: pemanggil hanya melihat graph yang **setiap** task di dalamnya ia miliki
+(`created_by`); role admin melihat semuanya. `graph_id` yang tidak dikenal
+**atau** bukan milik pemanggil sama-sama `404`. Body task tidak pernah
+dikembalikan, dan `error_message` di-redact.
 
 Graph yang node-nya dimiliki beberapa user berbeda **sengaja** fail-closed:
 tidak terlihat oleh non-admin mana pun. Ini disengaja karena graph bisa tersusun
@@ -733,85 +821,36 @@ Untuk memverifikasi worker mengonsumsi:
 docker exec -it lakespace-redis redis-cli -a lakespace_redis_2026 XPENDING lakespace:tasks:graph_runs lakespace-workers
 ```
 
-### Rekonsiliasi native (NOVA-37)
+### Rekonsiliasi
 
-Reconciler berjalan **di dalam proses `lakespace-worker`**, pada cadence yang sama
-dengan reconcile cycle (`WORKER_RECONCILE_INTERVAL_SECONDS`, default 30 detik).
-Tidak ada proses atau kelas reconciler kedua — `Reconciler` yang sudah ada
-diperluas. Setiap pass melakukan tiga hal, berurutan:
+Reconciler berjalan **di dalam proses `lakespace-worker`**, setiap
+`WORKER_RECONCILE_INTERVAL_SECONDS` (default 30 detik), sebagai task latar
+terpisah dari loop konsumsi sehingga node yang lambat tidak menahan pemulihan.
+Setiap pass:
 
-1. **Rekonsiliasi state native.** Membaca `information_schema.task_runs` hanya
-   untuk node yang berstatus `running` (bukan setiap task), lalu:
-   - memajukan node yang native-nya sudah selesai → `success`/`failed`;
-   - mengabaikan baris native yang `CREATE_TIME`-nya lebih tua dari
-     `started_at` node — baris sisa attempt sebelumnya tidak boleh mem-failkan
-     node yang masih in-flight di worker lain;
-   - membaca config FE lewat `ADMIN SHOW FRONTEND CONFIG LIKE '%task%'` (bukan
-     `SHOW VARIABLES`) untuk `max_task_consecutive_fail_count`, dan
-     `information_schema.tasks.SCHEDULE` untuk marker pause/suspend;
-   - men-surface **auto-pause hanya pada ambang yang benar** ke
-     audit PG dengan action `TASK_AUTO_PAUSE_SUSPECTED`, supaya
-     DAG tidak menggantung diam-diam. Ambang dipenuhi bila:
-     - LakeSpace menghitung **10 kegagalan beruntun** (kolom persisten
-       `CONFIG_TASKS.consecutive_fail_count`, di-reset ke 0 tiap sukses) — atau
-       jumlah yang dilaporkan engine di `ERROR_MESSAGE`; **atau**
-     - `SCHEDULE` native menunjukkan marker `PAUSE`/`SUSPEND`.
-
-     Kegagalan tunggal **tidak** memicu alarm auto-pause; kegagalan biasa
-     hanya tercatat sebagai `NODE_FAILED`. Ini mencegah alarm fatigue yang
-     membuat sinyal auto-pause asli tak terbedakan (NOVA-42).
-2. **Run hilang lewat heartbeat.** `Reconciler.abandon_stale_nodes`—dipanggil
-   `WorkerService.reconcile_once`—meng-abandon setiap baris `running` yang
-   `heartbeat_at`-nya sudah lewat timeout worker
-   (`WORKER_HEARTBEAT_TIMEOUT_SECONDS`), di-transisi kondisional ke `abandoned`
-   dengan audit `NODE_ABANDONED`. Inilah sinyal run hilang yang durable: worker
-   mati berhenti menstempel heartbeat, jadi barisnya ditinggalkan dan graph
-   dievaluasi ulang dengan node itu runnable lagi.
-3. **Re-enqueue delivery yang hilang** (Redis flush / worker mati).
-
-Bila engine tidak tersedia, pembacaan mengembalikan `UNKNOWN` dan **tidak**
-menulis apa pun — kegagalan baca transien tidak boleh disalahartikan sebagai
-pekerjaan yang hilang. Dua hal ini khusus dijaga:
-
-- **Hasil kosong belum tentu "run hilang".** Pool koneksi dapat masih membalas
-  dari sesi TCP lama sesaat setelah FE mati, sehingga query "sukses" dengan 0
-  baris. Karena itu hasil kosong dipercaya sebagai `MISSING` **hanya bila probe
-  `SELECT 1` pada koneksi yang sama membuktikan engine hidup**; jika tidak,
-  hasilnya `UNKNOWN` dan tidak ada write. Tanpa ini, run yang masih sehat akan
-  ditandai `abandoned` saat FE mati (NOVA-43).
-- **Kegagalan baca selalu `UNKNOWN`, jangan menebak.** Di FE yang baru,
-  `information_schema.task_runs` gagal dengan 1064 pada
-  `_statistics_.task_run_history` walau engine tetap melayani statement lain.
-  Kegagalan itu **engine-wide dan tidak informatif per task**: ia muncul untuk
-  setiap pembacaan `task_runs`, jadi tidak bisa menentukan apakah trace sebuah
-  task tertentu hilang. Vonis apa pun darinya akan membuang baris sehat
-  (NOVA-43/NOVA-46) — karena itu setiap kegagalan baca dikembalikan sebagai
-  `UNKNOWN` dan tidak ada write. Klasifikasi per-surface (`task_run_history` /
-  `getTaskRuns`) sengaja **tidak** dipakai.
-- **Lost trace diselesaikan lewat jalur heartbeat yang durable.** Karena arsip
-  tidak bisa dipercaya, trace yang hilang disettle bukan dari `task_runs`
-  melainkan dari state PG: `list_stale_task_runs` menemukan node
-  `running` yang heartbeat-nya berhenti, `abandon_stale_nodes` men-transisi
-  kondisional ke `abandoned` (dengan audit `NODE_ABANDONED`), lalu graph
-  di-re-enqueue dari state durable (design §3). `scan` sendiri tetap **pure
-  read** — ia hanya melaporkan kandidat, bukan menulis.
-  Ini justru skenario "task berjalan saat FE/worker mati" yang dituju AC #2, dan
-  tidak bisa menyala pada node sehat karena worker terus menstamp heartbeat.
-- **Akuisisi koneksi ikut dijaga.** Kegagalan `db.system_conn()` saat FE tidak
-  dapat dijangkau dikembalikan sebagai `UNKNOWN`/map kosong, bukan exception
-  yang keluar dari `reconcile_native` (NOVA-44).
+1. **State native.** Di StarRocks, node SQL dulu berjalan sebagai task native
+   dan reconciler membaca jejaknya dari engine. Di LakeSpace engine setiap node
+   berjalan sebagai statement pada sesi gateway, jadi tidak ada run native:
+   observer default tidak membaca apa pun dari engine dan langkah ini tidak
+   menulis apa pun.
+2. **Node yang heartbeat-nya berhenti.** `Reconciler.abandon_stale_nodes`
+   men-transisi kondisional setiap baris `running` yang `heartbeat_at`-nya
+   lewat `WORKER_HEARTBEAT_TIMEOUT_SECONDS` menjadi `abandoned`, dengan audit
+   `NODE_ABANDONED`. Worker yang mati berhenti menstempel heartbeat, jadi ini
+   sinyal durable bahwa run hilang; node sehat tidak terkena karena workernya
+   terus menstempel heartbeat.
+3. **Penyelesaian node abandoned.** Node abandoned menahan graph run tetap
+   `running`. Setelah batas waktu efeknya lewat (timeout heartbeat ditambah
+   `WORKER_TASK_POLL_TIMEOUT_SECONDS` untuk node SQL, atau
+   `TASK_PYTHON_TIMEOUT_SECONDS` plus margin untuk node Python), graph run diselesaikan `failed` dan node tetap `abandoned`
+   dengan penjelasan. Node tidak dijalankan ulang: hasil yang tidak diketahui
+   dilaporkan, tidak diulang.
+4. **Re-enqueue delivery yang hilang** (Redis flush, scheduler mati di antara
+   menyimpan dan mengirim, atau worker mati).
 
 Idempoten: dua kali reconcile pada state yang sama tidak mengubah apa pun,
-karena setiap transisi adalah conditional write.
-
-Nilai config yang dibaca diverifikasi di engine 4.1.4 (nilai sama pada 4.1.1): `task_runs_ttl_second =
-604800` (7 hari) dan `max_task_consecutive_fail_count = 10`. Task periodik
-**tidak** perlu di-re-arm setelah restart FE — yang direkonsiliasi hanya run
-yang jejaknya hilang.
-
-Operasional: tidak ada setting tambahan yang wajib. Override default 10 dengan
-`WORKER_MAX_CONSECUTIVE_FAIL_COUNT` bila deployment memakai nilai FE yang
-berbeda dan `ADMIN SHOW FRONTEND CONFIG` tidak dapat dibaca.
+karena setiap transisi adalah conditional write. Tidak ada setting tambahan
+yang wajib.
 
 ---
 
@@ -839,14 +878,18 @@ User berikutnya dibuat dari halaman Access. Detailnya ada di
 
 ## Mode Development Cepat (hot reload)
 
-Selama development, infrastruktur (PG17, StarRocks, Ranger, Redis, object store RustFS) yang
-berjalan di Docker. Backend, scheduler, worker, dan Vite
+Selama development, infrastruktur (PG17, LakeSpace engine, Redis, object store
+RustFS) yang berjalan di Docker. Backend, scheduler, worker, dan Vite
 berjalan di host lewat satu perintah, sehingga perubahan kode langsung berlaku
 tanpa rebuild image:
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
-docker stop lakespace-backend lakespace-worker   # sekali, jika profil app pernah dijalankan
+# Sekali, jika profile app pernah dijalankan:
+docker compose -p docker -f docker/docker-compose-engine.yml stop \
+  lakespace-backend lakespace-worker lakespace-ml-worker lakespace-notebook-worker \
+  lakespace-automation-worker lakespace-autopilot-worker \
+  lakespace-maintenance-worker lakespace-outbox-worker
 UV_NO_SYNC=1 ./dev.sh
 ```
 
@@ -916,9 +959,9 @@ ke cluster sumber dan menyelesaikan referensi secret saat job berjalan.
 
 Untuk deployment Compose dengan profil `app`, `docker-compose-engine.yml`
 menjalankan `lakespace-worker` bersama backend. Isi kredensial akun worker khusus
-(`WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_PASSWORD`, dan, jika Ranger
-aktif, `WORKER_IMPERSONATION_ROLE`) di `docker/.env` sebelum mengaktifkan profil
-tersebut. Jangan gunakan akun `root` atau `lakespace_admin`.
+(`WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_PASSWORD` dan
+`WORKER_IMPERSONATION_ROLE`) di `docker/.env` sebelum mengaktifkan profil
+tersebut; role `task` dan `automation` menolak start tanpa ketiganya. Jangan gunakan akun `root` atau `lakespace_admin`.
 
 Otomasi agen terjadwal di Studio juga berjalan di `lakespace-worker`, sebagai pemilik
 jadwal. Di LakeSpace engine, gateway memeriksa privilege `IMPERSONATE` atas
@@ -1012,28 +1055,36 @@ uv run pytest tests/unit/test_task_orchestration_dag.py \
               tests/unit/test_task_orchestration_worker.py
 ```
 
-Test integrasi worker (butuh StarRocks + Redis; skip otomatis bila tidak ada).
-Membuktikan delegate-first RBAC, DAG `A→B→[C,D]`, semantik gagal/skip/suspend,
-idempotensi, dan restart-safety:
+Test integrasi task di gateway (marker `gateway`). Test ini menjalankan binary
+gateway di loopback (`LAKESPACE_GATEWAY_BIN`, atau hasil
+`cargo build -p lakespace-gateway` di `engine/target`) terhadap catalog stack
+sekali pakai di `engine/catalog-stack` (`LAKESPACE_INSPECT_TEST_CATALOG`), dan
+skip otomatis bila salah satunya tidak ada.
+
+- `test_task_graphs_stack.py`: task dari `CREATE TASK` biasa tampil di
+  halaman Tasks, dibaca dengan `SHOW TASKS`/`SHOW TASK RUNS` di sesi gateway
+  pemanggil, dan aksi Run, Suspend, Resume serta Delete berjalan sebagai
+  statement di jalur SQL yang di-govern.
+- `test_task_worker_owner_run_stack.py` (juga marker `metadata_pg`): run
+  terjadwal berjalan sebagai pemilik task lewat grant `IMPERSONATE` di policy
+  store, dan ditolak setelah grant dicabut. Test ini juga butuh PG17 sekali
+  pakai (`LAKESPACE_TEST_METADATA_ADMIN_DSN` dan
+  `LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged`) dan skip tanpa itu.
 
 ```bash
 cd backend
-uv run pytest tests/integration/test_task_worker.py -v
+uv run pytest tests/integration/test_task_graphs_stack.py \
+              tests/integration/test_task_worker_owner_run_stack.py -m gateway -v -rs
 ```
 
-Test rekonsiliasi native (unit, tanpa engine/Redis):
+Test rekonsiliasi (unit, tanpa engine/Redis):
 
 ```bash
 cd backend
 uv run pytest tests/unit/test_task_reconciler.py
 ```
 
-Test integrasi rekonsiliasi (butuh StarRocks; skip otomatis bila tidak ada).
-Membuktikan run-hilang ditandai `abandoned` (bukan sukses), pembacaan config
-lewat `ADMIN SHOW FRONTEND CONFIG` (dan toleran bila engine mati), serta
-idempotensi dua pass.
-
-Suite integrasi memakai fixture PG nyata dan engine patched/Ranger sesuai
+Suite integrasi memakai fixture PG nyata dan stack gateway sesuai
 [CI](.github/workflows/ci.yml). Fixture dapat memasang ulang schema, menulis data
 uji atau mengganti akun melalui seed. Jalankan suite reseed/fault hanya di CI
 atau environment disposable yang sudah diotorisasi. Jangan menunjuknya ke
@@ -1071,24 +1122,36 @@ Periksa proses yang memakai port:
 ```bash
 lsof -i :5173
 lsof -i :8000
-lsof -i :9030
+lsof -i :8001
+lsof -i :4406
 ```
 
-Frontend LakeSpace harus menggunakan `5173`, sedangkan backend menggunakan `8000`.
+Frontend LakeSpace menggunakan `5173`, web `8000`, query `8001` dan proxy MySQL
+`4406`. `./dev.sh` menolak start bila salah satu port sudah dipakai; port bisa
+diganti dengan `FRONTEND_PORT`, `BACKEND_PORT`, `QUERY_PORT` dan `PROXY_PORT`.
 
-### Backend gagal terhubung ke StarRocks
+### Backend gagal terhubung ke LakeSpace gateway
 
-Periksa container:
+Pesan yang menyebut setting, misalnya `LAKESPACE_GATEWAY_LOCATION is required`
+atau `LAKESPACE_GATEWAY_TLS_ROOT_CERTS cannot be read`, berarti konfigurasi
+gateway di `backend/.env` belum lengkap (lihat bagian 2). Pesan
+`The LakeSpace gateway is not ready` berarti gateway belum bisa dijangkau atau
+belum siap; `refuses the configured time zone` berarti gateway menolak
+`LAKESPACE_TIMEZONE`.
+
+Periksa container engine:
 
 ```bash
 cd docker
-docker compose -f docker-compose-engine.yml ps
-docker logs lakespace-starrocks-fe --tail 100
-docker logs lakespace-starrocks-be --tail 100
+docker compose -f docker-compose-engine.yml --profile lakespace-engine ps -a
+docker compose -f docker-compose-engine.yml --profile lakespace-engine logs --tail 100 lakespace-engine-bootstrap
+docker compose -f docker-compose-engine.yml --profile lakespace-engine logs --tail 100 lakespace-gateway
 ```
 
-StarRocks membutuhkan waktu lebih lama daripada service lain ketika startup
-pertama.
+Bootstrap berhenti bila ada secret engine yang kosong, dan gateway tidak start
+sebelum bootstrap selesai. Polaris dan gateway butuh waktu lebih lama daripada
+service lain pada startup pertama. Bila gateway sehat tetapi menolak setiap
+identitas, periksa file policy gateway (bagian 1).
 
 ### Backend gagal terhubung ke Redis
 
@@ -1130,8 +1193,11 @@ pnpm install
 
 ```bash
 cd docker
-docker compose -f docker-compose-engine.yml down -v
-docker compose -f docker-compose-engine.yml up -d
+docker compose -f docker-compose-engine.yml --profile lakespace-engine down -v
+docker compose -f docker-compose-engine.yml --profile lakespace-engine up -d
 ```
 
-Perintah tersebut menghapus seluruh data development sebelumnya.
+Perintah tersebut menghapus seluruh data development sebelumnya, termasuk lake,
+katalog Polaris, database engine dan CA engine; bootstrap menerbitkan CA baru,
+jadi `LAKESPACE_GATEWAY_TLS_ROOT_CERTS` harus menunjuk ke CA yang baru.
+Metadata PG LakeSpace berada di luar file Compose ini dan tidak ikut terhapus.

@@ -41,8 +41,12 @@ In Monitoring > Autopilot, activate ACCOUNTADMIN, choose a family, and register
 an existing snapshot database. Supply a complete mapping for the query and its
 control workload, snapshot provenance, the dedicated replay principal/role,
 and a bounded resource group. The replay identity must already have privileges
-on its sandbox objects. Materialized views need their own REFRESH/SELECT/ALTER/DROP
-access; table access does not imply these privileges.
+on its sandbox objects. LakeSpace has no materialized views: a materialized-view
+candidate is trialled as a `lakespace_ap_*` dynamic table in the sandbox, which
+needs the dynamic table privileges in the sandbox schema; table access does not
+imply them. Autopilot never applies a dynamic table in production. It
+recommends the reviewed `CREATE DYNAMIC TABLE` for the table owner to run,
+because queries keep reading the base tables until someone points them at it.
 
 Replay sampling is opt-in per exact cohort. Turning it off or changing the
 enrollment version invalidates pending uploads and candidate validation.
@@ -102,16 +106,16 @@ are never accepted from the API. Leave this setting empty outside fixture work.
 Follow root and scoped AGENTS.md plus CI. Run backend unit coverage, agent eval,
 changed-file Ruff, seeded real-engine integration, security boundary checks,
 grammar drift/regeneration, frontend lint/build/coverage and layout checks.
-Patched-FE row-filter/masking acceptance is separate. Do not infer it from
-native SQL grants or mocked tests. Collect JSON and Markdown reports, including
+Gateway row access and masking policy acceptance (`policy_acceptance`
+evidence) is separate. Do not infer it from grants alone or mocked tests. Collect JSON and Markdown reports, including
 case counts, failures and unavailable evidence, before commit and push.
 
 ## Retained engine evidence and live judge
 
-Ranger control-plane policy/tag revisions participate in the cohort. A policy
-change requires a new enrollment version and fresh evidence/acceptance; an old
-approval cannot authorize the new scope. The revision check does not replace FE
-propagation checks.
+The policy store revision is recorded with each proof, and a revision change
+between proof and apply refuses the apply (`policy_revision_changed`). A policy
+change requires fresh evidence/acceptance; an old approval cannot authorize the
+new scope.
 
 A measured review uses the existing registry and shared provider interface. Run
 it explicitly against retained reports and the configured LakeSpace control plane:
