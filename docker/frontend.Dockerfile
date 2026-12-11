@@ -10,7 +10,13 @@ WORKDIR /src/frontend
 # The pnpm version that generated pnpm-lock.yaml, so --frozen-lockfile holds.
 RUN npm install --global --no-fund --no-audit pnpm@11.8.0
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+# A slow registry must not fail the build: longer fetch timeout, more
+# retries, fewer parallel requests. The package store is a BuildKit cache, so
+# a rebuild downloads only what changed; nothing of it enters the image.
+RUN --mount=type=cache,id=lakespace-pnpm-store,target=/root/.cache/pnpm-store \
+    pnpm_config_fetch_timeout=300000 pnpm_config_fetch_retries=6 \
+    pnpm install --frozen-lockfile --store-dir=/root/.cache/pnpm-store \
+      --network-concurrency=4
 COPY frontend/ ./
 # The type check covers a test that reads the assistant's UI component
 # contract from the backend; nothing from the backend ships in the image.
