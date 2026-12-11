@@ -126,7 +126,7 @@ owner; gate frontend dan backend hijau di CI; harness sudah dihapus.
 - [x] Restyle awal sidebar, composer, transcript, Capabilities, dan News
 - [x] Perbaikan audit: slash menu 400, submenu akun, tab Capabilities, inset News
 - [x] Presisi 100% untuk sidebar, top bar thread, composer (Attach, agent, model, memori), @ mention, slash menu, transcript (kartu thinking, tool, dan approval), chip memori, kartu artifact, retry/stop, Capabilities, dan News: semua frame grup 14 dan 15 match, fixed, atau punya keputusan owner
-- [x] **From a stage** di Attach (F4, M3): hanya stage dan file yang bisa dibaca role aktif, dibaca sebagai pemanggil (`GET @stage/path` di LakeSpace, stage yang diizinkan Ranger di StarRocks), dengan batas tipe dan ukuran composer
+- [x] **From a stage** di Attach (F4, M3): hanya stage dan file yang bisa dibaca role aktif, dibaca sebagai pemanggil (`GET @stage/path` di LakeSpace), dengan batas tipe dan ukuran composer
 - [x] Contoh SQL `GET @stage/path` di `/docs` (Query files in a stage, SQL reference) dan tes stack gateway untuk GET plus Attach (`test_stage_get_stack.py`, job Engine stack gates di CI); GET di worksheet menampilkan isi biner sebagai teks atau `0x` hex
 
 ### Artifacts dan My files (grup 16, 26 frame)
@@ -192,7 +192,7 @@ owner; gate frontend dan backend hijau di CI; harness sudah dihapus.
   - bookmark
   - penyimpanan artifact
   - Pinned/Activity di Home
-- [ ] **Label tombol primary di dark mode.** Sekarang putih (4.98:1); warna desain hanya 3.56:1 dan gagal AA.
+- [x] **Label tombol primary di dark mode.** Diputuskan 2026-12-11: tetap putih (4.98:1, lolos AA); warna desain (3.56:1) gagal AA. Lihat [keputusan](../../roadmap/DECISIONS_2026-12-11.md).
 - [x] **Tombol notifikasi (G5).** Selesai: API notifikasi dan lonceng di top bar (dicek 2026-12-11).
 - [x] **Persona Astro (D3).** Selesai di rebrand R4: teks yang dibaca model memakai Astro (dicek 2026-12-11).
 - [x] **Tinggi MetricCard.** Diputuskan 2026-12-06: ikuti frame halaman (280×108), lihat `audit/components.md` Round 14 (sebelumnya 108 di frame vs 111 + border dari isi frame itu sendiri).

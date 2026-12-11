@@ -2,7 +2,7 @@
 
 ## Remaining work on main
 
-Phases R0 to R7 have landed. The final guard (R8) is active and blocking: `.github/scripts/rebrand_guard.py` counts every old-name line outside the allowlist, per area, and each count may only go down until it reaches zero. Phase R8 is done when every area is at zero. R9, the repository rename, landed on 11 December 2026.
+Phases R0 to R7 have landed. The final guard (R8) is active and blocking: `.github/scripts/rebrand_guard.py` counts every old-name line outside the allowlist, per area, and each count may only go down until it reaches zero. Phase R8 is done when every area is at zero apart from the docs records the owner keeps (decided 2026-12-11, [decisions](DECISIONS_2026-12-11.md)): the guard's baseline holds docs at or below its count, and every other area at zero. R9, the repository rename, landed on 11 December 2026.
 
 On 11 December 2026, after #768, the pass over the docs in use and the rewrite of the StarRocks-era guides, the guard counted on `main`: docs 470 and 0 everywhere else. What is left, by owner:
 
