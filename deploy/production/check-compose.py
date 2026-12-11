@@ -223,14 +223,42 @@ def frontend_boundary(config: dict) -> list[str]:
             r"location (/|/api/) \{[^{}]*?proxy_pass http://(\w+);", edge
         )
     }
-    if not re.search(r"upstream lakespace_frontend \{[^}]*server lakespace-frontend:8080", edge):
-        errors.append("lakespace-edge: no lakespace_frontend upstream on lakespace-frontend:8080")
-    if routes.get("/") != "lakespace_frontend":
-        errors.append("lakespace-edge: / must go to the frontend")
-    if routes.get("/api/") in (None, "lakespace_frontend"):
-        errors.append("lakespace-edge: /api/ must go to the app, not the frontend")
+    if not re.search(r"upstream lakespace_server \{[^}]*server lakespace-server:8000", edge):
+        errors.append("lakespace-edge: no lakespace_server upstream on lakespace-server:8000")
+    for path in ("/", "/api/"):
+        if routes.get(path) != "lakespace_server":
+            errors.append(f"lakespace-edge: {path} must go to lakespace-server")
+    if "location ^~ /api/v1/internal/ { return 404; }" not in edge:
+        errors.append("lakespace-edge: must answer 404 for /api/v1/internal/")
+    errors.extend(front_door(config))
     return errors
 
+
+
+#: Where lakespace-server sends each class of route (routes.json).
+FRONT_DOOR_TARGETS = {
+    "LAKESPACE_SERVER_FRONTEND_URL": "http://lakespace-frontend:8080",
+    "LAKESPACE_SERVER_WEB_URL": "http://lakespace-web:8000",
+    "LAKESPACE_SERVER_QUERY_URL": "http://lakespace-query:8000",
+    "LAKESPACE_SERVER_EXECUTION_URL": "http://lakespace-web:8000",
+}
+
+
+def front_door(config: dict) -> list[str]:
+    """lakespace-server sits between the edge and the roles (BR0)."""
+    server = config["services"].get("lakespace-server")
+    if not server:
+        return ["lakespace-server is missing"]
+    errors = []
+    environment = server.get("environment") or {}
+    for name, target in FRONT_DOOR_TARGETS.items():
+        if environment.get(name) != target:
+            errors.append(f"lakespace-server: {name} must be {target}")
+    if set(server.get("networks", {})) != {"front"}:
+        errors.append("lakespace-server: must join only the front network")
+    if server.get("secrets"):
+        errors.append("lakespace-server: holds no secret")
+    return errors
 
 #: Memory the gateway process needs beside its pool: plans, sessions, the
 #: Flight server and the catalog clients.

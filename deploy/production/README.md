@@ -28,7 +28,8 @@ on a production host: see [Open items](#open-items).
 | Service | Role | Network |
 |---|---|---|
 | `lakespace-config` | One-shot on every start: writes the inline configuration files at the end of `compose.yaml` into the `config` volume, which other services mount read-only. Compose cannot place an inline config in a read-only container | none |
-| `lakespace-edge` | nginx: HTTPS on 443 (`/` to the frontend, `/api` to the app) and the MySQL protocol on 4406. The only published ports | front |
+| `lakespace-edge` | nginx: HTTPS on 443 (everything to `lakespace-server`) and the MySQL protocol on 4406. The only published ports | front |
+| `lakespace-server` | The HTTP front door ([`engine/crates/lakespace-server`](../../engine/crates/lakespace-server)): `/` to the frontend, `/api` to the web, query and execution roles by its [route manifest](../../engine/crates/lakespace-server/routes.json); internal and management paths answer 404 | front |
 | `lakespace-frontend` | The single-page app ([`docker/frontend.Dockerfile`](../../docker/frontend.Dockerfile)) | front |
 | `lakespace-web`, `lakespace-query`, `lakespace-proxy` | The API's web and query roles and the MySQL proxy | front, app, egress |
 | `lakespace-scheduler`, `lakespace-*-worker` | The scheduler and one container per worker role | app, egress |

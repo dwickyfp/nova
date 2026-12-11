@@ -1,4 +1,5 @@
-# lakespace-gateway: the LakeSpace engine's Flight SQL gateway (engine/crates/lakespace-gateway).
+# lakespace-gateway: the LakeSpace engine's Flight SQL gateway (engine/crates/lakespace-gateway)
+# and the HTTP front door, lakespace-server (engine/crates/lakespace-server).
 # Built from the engine workspace with its pinned toolchain and lockfile;
 # the runtime image holds the binary only and runs as an unprivileged user.
 
@@ -9,7 +10,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY engine/ ./
-RUN cargo build --locked --release -p lakespace-gateway --bin lakespace-gateway
+RUN cargo build --locked --release \
+      -p lakespace-gateway --bin lakespace-gateway \
+      -p lakespace-server --bin lakespace-server
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
@@ -17,5 +20,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10010 --no-create-home lakespace-gateway
 COPY --from=build /src/target/release/lakespace-gateway /usr/local/bin/lakespace-gateway
+COPY --from=build /src/target/release/lakespace-server /usr/local/bin/lakespace-server
 USER lakespace-gateway
 ENTRYPOINT ["/usr/local/bin/lakespace-gateway"]
