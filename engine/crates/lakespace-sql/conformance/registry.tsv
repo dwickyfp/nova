@@ -200,7 +200,7 @@ NSQL-MNT-001	v1	pass	gateway:binary.rs	-
 NSQL-MNT-002	v1	pass	gateway:binary.rs	-
 NSQL-MNT-003	v1	pass	tests/it/ddl.rs	-
 NSQL-MNT-004	v1	pass	gateway:binary.rs	-
-NSQL-MNT-005	v1	pending	-	B-W3
+NSQL-MNT-005	v1	pass	../lakespace-iceberg-write/tests/it/expire.rs	-
 NSQL-MNT-006	v1	pass	gateway:binary.rs	-
 NSQL-MNT-007	v1	pass	tests/it/frontend.rs	-
 NSQL-MNT-008	v1	pass	tests/it/frontend.rs	-

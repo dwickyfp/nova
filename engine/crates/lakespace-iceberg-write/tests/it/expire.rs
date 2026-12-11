@@ -142,6 +142,8 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
+/// NSQL-MNT-005: expiry keeps retention, the current snapshot and every ref,
+/// stream offsets and pinned snapshots.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
 async fn expiry_keeps_refs_pins_and_consumers() {
