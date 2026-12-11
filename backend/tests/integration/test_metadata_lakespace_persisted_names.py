@@ -1,4 +1,4 @@
-"""The names the metadata store keeps take the lakespace prefix on PG17 (0131, rebrand R8f2).
+"""The names the metadata store keeps take the lakespace prefix on PG17 (0132, rebrand R8f2).
 
 An upgrade moves the session settings, service actors and stored values in
 function bodies, row policies, defaults and live rows; history keeps what it
@@ -17,9 +17,9 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
-MIGRATION = 131
-# The prefix the names had before migration 0131.
-EARLIER = "nova"  # rebrand-r8: keep (values written before 0131)
+MIGRATION = 132
+# The prefix the names had before migration 0132.
+EARLIER = "nova"  # rebrand-r8: keep (values written before 0132)
 
 
 def _directory(tmp_path, count):

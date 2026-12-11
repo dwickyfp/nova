@@ -27,8 +27,8 @@
 -- each table's forced row security and its triggers are lifted for its update
 -- only, so a rename bumps no revision and writes no audit event.
 --
--- Reversal: rollback/0131_lakespace_persisted_names.sql (metadata migrator
--- --revert 131).
+-- Reversal: rollback/0132_lakespace_persisted_names.sql (metadata migrator
+-- --revert 132).
 
 ALTER TABLE lakespace_meta.audit_log RENAME COLUMN nova_execution_id TO lakespace_execution_id;
 

@@ -111,7 +111,7 @@ class VizFixture:
         self.epoch = epoch
         self.workspace_id = workspace_id
         self.schema_version = schema_version or len(load_migrations())
-        # A schema before 0131 reads the actor settings under their earlier names.
+        # A schema before 0132 reads the actor settings under their earlier names.
         self.earlier_settings = self.schema_version < SETTINGS_MIGRATION
 
     @asynccontextmanager

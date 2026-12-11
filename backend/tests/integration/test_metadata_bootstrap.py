@@ -42,10 +42,10 @@ from app.core.metadata_schema import LEGACY_SCHEMA, METADATA_SCHEMA
 
 pytestmark = pytest.mark.metadata_pg
 
-# Migration 0131 moved the actor settings from this namespace to lakespace.*.
+# Migration 0132 moved the actor settings from this namespace to lakespace.*.
 # A schema from before it reads them here, so a test that drives one binds both.
 EARLIER_SETTINGS = "nova"  # rebrand-r8f2: keep, rebrand-r8: keep
-SETTINGS_MIGRATION = 131
+SETTINGS_MIGRATION = 132
 ACTOR_SETTINGS = (
     "principal", "active_role", "security_context_version", "principal_type",
     "session_id", "request_id", "service_identity",
@@ -54,7 +54,7 @@ ACTOR_SETTINGS = (
 
 async def bind_earlier_settings(connection):
     """Copy the lakespace.* actor settings this transaction has bound to the
-    namespace a schema before 0131 reads, for a test that drives an older schema."""
+    namespace a schema before 0132 reads, for a test that drives an older schema."""
     await connection.execute("SELECT " + ", ".join(
         f"CASE WHEN current_setting('lakespace.{name}', true) IS NOT NULL THEN "
         f"set_config('{EARLIER_SETTINGS}.{name}', current_setting('lakespace.{name}', true), true) "

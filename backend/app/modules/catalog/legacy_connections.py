@@ -1,7 +1,7 @@
 """Connections created before the rename stay readable (rebrand R8f2).
 
 A credential entered through LakeSpace is referenced as ``lakespace://<name>``.
-Metadata migration 0131 moves the references the metadata store holds; the
+Metadata migration 0132 moves the references the metadata store holds; the
 engine keeps the reference a connection was created with, so a connection
 created before the rename may still report the earlier scheme. It is read as
 the current one and never written. This module is the only place that names it.

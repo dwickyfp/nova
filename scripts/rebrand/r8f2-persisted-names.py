@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebrand R8f2: names the metadata store keeps. Run from the repository root; idempotent.
 
-Metadata migration 0131 renames them in the database: the session settings
+Metadata migration 0132 renames them in the database: the session settings
 (``nova.principal`` and the rest) and preference keys become ``lakespace.*``,
 the service principals ``nova-*`` become ``lakespace-*``, the service roles
 ``NOVA_WORKER`` and ``NOVA_SERVICE`` become ``LAKESPACE_*``, the built-in owner

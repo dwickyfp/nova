@@ -1,5 +1,5 @@
--- Reverses 0131_lakespace_persisted_names.sql. Run only by the metadata
--- migrator (--revert 131), in maintenance, as the schema owner: the session
+-- Reverses 0132_lakespace_persisted_names.sql. Run only by the metadata
+-- migrator (--revert 132), in maintenance, as the schema owner: the session
 -- settings, service actors and stored values take their nova names back in
 -- function bodies, row policies, column defaults, views, check constraints
 -- and live rows. Rows take back only the names the earlier release wrote; a
@@ -9,9 +9,11 @@ ALTER TABLE lakespace_meta.audit_log RENAME COLUMN lakespace_execution_id TO nov
 
 DO $rebrand_r8f2_revert$
 DECLARE
-    -- New literal, old literal: applied in order to stored SQL text.
+    -- New literal, old literal: applied in order to stored SQL text. The
+    -- setting lakespace.semantic_import is older than this revision (0131
+    -- created it under that name), so it keeps its name.
     rules CONSTANT text[] := ARRAY[
-        '''lakespace\.([a-z_]+)', '''nova.\1',
+        '''lakespace\.(?!semantic_import'')([a-z_]+)', '''nova.\1',
         '''(\^?)lakespace://', '''\1nova://',
         '''(\^?)lakespace-', '''\1nova-',
         '''lakespace/stages/', '''nova/stages/',
@@ -21,7 +23,7 @@ DECLARE
         '''lakespace''', '''nova''',
         '\mlakespace_execution_id\M', 'nova_execution_id'
     ];
-    leftover CONSTANT text := '''lakespace\.[a-z_]|''\^?lakespace[-:]|''lakespace/stages/|''LAKESPACE_(WORKER|SERVICE)'''
+    leftover CONSTANT text := '''lakespace\.(?!semantic_import'')[a-z_]|''\^?lakespace[-:]|''lakespace/stages/|''LAKESPACE_(WORKER|SERVICE)'''
         || '|''__lakespace__''|''lakespace_(learning|settings_reader|service)''|''lakespace'''
         || '|\mlakespace_execution_id\M';
     -- The principals the earlier release wrote with the nova- prefix.

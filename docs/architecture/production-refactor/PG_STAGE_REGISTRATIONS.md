@@ -14,7 +14,7 @@ Source byte widths are enforced in addition to PostgreSQL character widths.
 Timestamp conversion still requires the recorded source provenance.
 
 New registrations use a server-generated UUID and `lakespace/stages/<UUID>`
-(migration 0131; a stage registered before keeps the prefix it was
+(migration 0132; a stage registered before keeps the prefix it was
 registered with, where its files are).
 Custom mappings require active ACCOUNTADMIN and a normalized relative folder.
 The service verifies the exact named connection without resolving credentials.

@@ -246,7 +246,7 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   revert it had been renamed to the new names, which exist only from 0130 on. They now name the objects as
   they are at that revision. Open: the `nova.*` session settings the store's
   functions read and the `nova.*` preference keys are R8f2.
-- R8f2: the names the metadata store keeps are `lakespace*` (migration 0131,
+- R8f2: the names the metadata store keeps are `lakespace*` (migration 0132,
   `scripts/rebrand/r8f2-persisted-names.py`): the session settings
   (`lakespace.principal` and the rest) and preference keys, the service actors
   (`lakespace-*`, `LAKESPACE_WORKER`, `LAKESPACE_SERVICE`, `__lakespace__`),

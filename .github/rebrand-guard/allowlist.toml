@@ -182,5 +182,5 @@ removed_in = "never"
 
 [[tokens]]
 pattern = '"name": "nova_execution_id"|AUDIT_LOG,nova_execution_id,'
-reason = "The StarRocks NOVA_SYSTEM.AUDIT_LOG column the reviewed metadata import reads; the PostgreSQL column is lakespace_execution_id (migration 0131)."
+reason = "The StarRocks NOVA_SYSTEM.AUDIT_LOG column the reviewed metadata import reads; the PostgreSQL column is lakespace_execution_id (migration 0132)."
 removed_in = "W5"

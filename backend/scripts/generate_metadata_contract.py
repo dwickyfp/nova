@@ -8,7 +8,7 @@ from pathlib import Path
 
 from app.core.metadata_import_contract import CONTRACT_FORMAT, CONTRACT_PATH, load_contract
 
-#: Source columns whose PostgreSQL column was renamed after the inventory (migration 0131).
+#: Source columns whose PostgreSQL column was renamed after the inventory (migration 0132).
 RENAMED_TARGETS = {
     "nova_execution_id": "lakespace_execution_id",  # rebrand-r8b: keep, rebrand-r8: keep
 }

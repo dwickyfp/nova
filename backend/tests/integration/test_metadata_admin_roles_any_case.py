@@ -75,7 +75,7 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
             # As MetadataDatabase binds it: the login is the service identity.
             await connection.execute(
                 "SELECT set_config('lakespace.service_identity', current_user, true)")
-            # The store at this migration predates 0131 and reads the earlier names.
+            # The store at this migration predates 0132 and reads the earlier names.
             await bind_earlier_settings(connection)
             cursor = await connection.execute(CHECKS)
             return dict(await cursor.fetchone())
