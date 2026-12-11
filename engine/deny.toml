@@ -45,6 +45,15 @@ unused-allowed-license = "allow"
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+# The engine is Rust only: no crate that embeds or calls a JVM. `jni` is
+# allowed only under rustls-platform-verifier, which uses it on Android
+# alone (it is not built for the Linux and macOS targets the engine ships).
+deny = [
+  { crate = "jni", wrappers = ["rustls-platform-verifier"], reason = "no JVM in the engine; Android-only use in rustls-platform-verifier" },
+  { crate = "j4rs", reason = "no JVM in the engine" },
+  { crate = "robusta_jni", reason = "no JVM in the engine" },
+  { crate = "jvm-rs", reason = "no JVM in the engine" },
+]
 
 [sources]
 unknown-registry = "deny"
