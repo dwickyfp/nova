@@ -128,9 +128,8 @@ export function DerivedTab() {
     <div className='flex flex-col gap-4'>
       <div className='flex flex-wrap items-start justify-between gap-3'>
         <p className='max-w-2xl text-sm text-muted-foreground'>
-          What LakeSpace proves from published Semantic Views, with the evidence for each item.
-          Studio may use it as context. It is never an official definition until a steward
-          approves it.
+          What LakeSpace finds in published semantic views, with the evidence for each item.
+          Answers may use it as context; only a steward's approval makes it official.
         </p>
         {items.length ? (
           <div className='flex flex-wrap gap-2'>
@@ -140,11 +139,11 @@ export function DerivedTab() {
               disabled={compile.isPending}
               onClick={() => compile.mutate()}
             >
-              <RefreshCw className='size-3.5' />
+              <RefreshCw />
               {compile.isPending ? 'Compiling…' : 'Compile now'}
             </Button>
-            <Button size='sm' onClick={() => setProposing(true)}>
-              <Send className='size-3.5' />
+            <Button size='sm' variant='outline' onClick={() => setProposing(true)}>
+              <Send />
               Propose to stewards
             </Button>
           </div>
@@ -165,9 +164,9 @@ export function DerivedTab() {
         <EmptyState
           icon={Network}
           title='Nothing derived yet'
-          description='LakeSpace compiles a Semantic View when it is published. Compile now to derive from the views already published.'
+          description='Published semantic views are compiled here when they publish.'
           action={
-            <Button onClick={() => compile.mutate()} disabled={compile.isPending}>
+            <Button variant='outline' onClick={() => compile.mutate()} disabled={compile.isPending}>
               {compile.isPending ? 'Compiling…' : 'Compile now'}
             </Button>
           }
@@ -184,17 +183,18 @@ export function DerivedTab() {
               ] as const
             ).map(([label, value]) => (
               <div key={label} className='rounded-xl border px-3 py-2'>
-                <dt className='text-xs text-muted-foreground'>{label}</dt>
-                <dd className='text-lg font-medium tabular-nums'>{value}</dd>
+                <dt className='type-caption text-muted-foreground'>{label}</dt>
+                <dd className='type-figure-large text-foreground tabular-nums'>{value}</dd>
               </div>
             ))}
           </dl>
-          <div className='relative max-w-sm'>
-            <SearchIcon className='pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground' />
+          <div className='relative w-full sm:w-[260px]'>
+            <SearchIcon aria-hidden className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
             <Input
+              type='search'
               aria-label='Search entities'
               placeholder='Entity, alias or role'
-              className='pl-8'
+              className='h-[26px] rounded-(--radius-nav) border-shell ps-[27px]'
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -278,7 +278,7 @@ export function DerivedTab() {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className='border-t px-4 py-4'>
-      <h3 className='mb-2 text-sm font-medium'>{title}</h3>
+      <h3 className='mb-2 type-title-section text-foreground'>{title}</h3>
       {children}
     </section>
   )
@@ -502,7 +502,7 @@ function PromoteForm({ onOpenChange }: { onOpenChange: (open: boolean) => void }
         ) : null}
         {reasons.size ? (
           <section className='grid gap-2 border-t pt-3 text-sm'>
-            <h3 className='font-medium'>Left out</h3>
+            <h3 className='type-title-section text-foreground'>Left out</h3>
             {[...reasons].map(([reason, labels]) => (
               <div key={reason}>
                 <p className='text-muted-foreground'>{reason}</p>

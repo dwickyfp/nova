@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ListChecks, Sparkles } from 'lucide-react'
+import { ListChecks, Sparkle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -45,8 +45,8 @@ export function ChecksTab() {
           people use with the concepts they mean. These are advice for stewards; releases list
           them as warnings and never block on them.
         </p>
-        <Button size='sm' onClick={() => setSuggesting(true)}>
-          <Sparkles className='size-3.5' />
+        <Button size='sm' variant='outline' onClick={() => setSuggesting(true)}>
+          <Sparkle />
           Suggest names
         </Button>
       </div>
@@ -152,7 +152,7 @@ function SuggestForm({ onOpenChange }: { onOpenChange: (open: boolean) => void }
         ) : null}
         {reasons.size ? (
           <section className='grid gap-2 border-t pt-3 text-sm'>
-            <h3 className='font-medium'>Dropped by the validator</h3>
+            <h3 className='type-title-section text-foreground'>Dropped by the validator</h3>
             {[...reasons].map(([reason, values]) => (
               <div key={reason}>
                 <p className='text-muted-foreground'>{reason}</p>

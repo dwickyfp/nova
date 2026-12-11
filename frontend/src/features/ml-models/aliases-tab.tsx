@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Loader2, MoreHorizontal, Plus, Tags, Trash2 } from 'lucide-react'
+import { Loader2, MoreHorizontal, Plus, Search, Tags, Trash2 } from 'lucide-react'
 import { ContextChip } from '@/features/intelligence/lake-kit'
 import { trainedAt } from './model-format'
 import { toast } from 'sonner'
@@ -161,14 +161,17 @@ export function AliasesTab() {
   return (
     <div className='flex flex-col gap-3'>
       <div className='flex flex-wrap items-center gap-2'>
-        <Input
-          type='search'
-          aria-label='Search aliases'
-          placeholder='Search aliases'
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className='h-[26px] w-full sm:w-[220px]'
-        />
+        <div className='relative w-full sm:w-[220px]'>
+          <Search aria-hidden className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
+          <Input
+            type='search'
+            aria-label='Search aliases'
+            placeholder='Search aliases'
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className='h-[26px] rounded-(--radius-nav) border-shell ps-[27px]'
+          />
+        </div>
         <span className='flex-1' />
         <span className='type-caption text-muted-foreground tabular-nums'>
           {filtered.length} {filtered.length === 1 ? 'alias' : 'aliases'}
@@ -186,15 +189,7 @@ export function AliasesTab() {
           description={
             search
               ? 'Clear the search to see every alias.'
-              : 'An alias names the model version that predictions use, so callers keep working when you deploy a new version.'
-          }
-          action={
-            search ? undefined : (
-              <Button variant='outline' onClick={openCreateDialog}>
-                <Plus />
-                New alias
-              </Button>
-            )
+              : 'An alias names the model version predictions use.'
           }
         />
       ) : (

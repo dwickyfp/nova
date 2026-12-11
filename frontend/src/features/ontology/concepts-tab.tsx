@@ -28,8 +28,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ContextChip, IconTile, ListRow, ListRows, toneFor } from '@/features/intelligence/lake-kit'
+import { Segmented } from '@/features/native-dataviz/lake-kit'
 import { ontologyApi, type ConceptKind, type Scope } from './api'
 import { ConceptSheet } from './concept-detail'
 import { KIND_LABELS, useDomains, useOntologyKey } from './model'
@@ -76,27 +76,29 @@ export function ConceptsTab() {
   return (
     <div className='flex flex-col gap-4'>
       <div className='flex flex-wrap items-center gap-2'>
-        <Tabs value={scope} onValueChange={(value) => setScope(value as Scope)}>
-          <TabsList aria-label='Which definitions to show'>
-            <TabsTrigger value='current'>Published</TabsTrigger>
-            <TabsTrigger value='working'>Latest approved</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <div className='relative min-w-48 flex-1 sm:max-w-72'>
-          <SearchIcon
-            aria-hidden
-            className='pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground'
-          />
+        <Segmented<Scope>
+          label='Which definitions to show'
+          role='tablist'
+          value={scope}
+          onChange={setScope}
+          items={[
+            { value: 'current', label: 'Published' },
+            { value: 'working', label: 'Latest approved' },
+          ]}
+        />
+        <div className='relative min-w-48 flex-1 sm:max-w-[260px]'>
+          <SearchIcon aria-hidden className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
           <Input
+            type='search'
             aria-label='Search concepts'
             placeholder='Name, label or other name'
-            className='pl-8'
+            className='h-[26px] rounded-(--radius-nav) border-shell ps-[27px]'
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
         <Select value={domainId} onValueChange={setDomainId}>
-          <SelectTrigger aria-label='Domain' className='w-44'>
+          <SelectTrigger aria-label='Domain' className='h-[26px] w-44'>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -157,7 +159,7 @@ export function ConceptsTab() {
           <EmptyState
             icon={BookText}
             title='No release is published yet'
-            description='Studio uses business definitions once a release is published. Approved definitions wait under Latest approved.'
+            description='Approved definitions wait under Latest approved until then.'
             action={<Button variant='outline' onClick={() => setScope('working')}>Show latest approved</Button>}
           />
         ) : (
@@ -165,7 +167,7 @@ export function ConceptsTab() {
             icon={BookText}
             title='No concepts you can see'
             description='Propose the first definition for a domain, or draft them from a published Semantic View.'
-            action={<Button onClick={() => setProposing(true)}>Propose a concept</Button>}
+            action={<Button variant='outline' onClick={() => setProposing(true)}>Propose a concept</Button>}
           />
         )
       ) : (

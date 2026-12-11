@@ -295,6 +295,11 @@ salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
 | Agents · empty state daftar agen | Satu aksi | Browse templates (Secondary) | New agent di header sudah Primary; aksi kosong menawarkan jalan lain, bukan label kembar |
 | Kartu pilihan terpilih (New agent "Answers as", Templates) (10a, 10b) | Border lake lebih tebal | Border 1 lake + bg/selected | Border 1,5 membuat kartu terpilih 1 px lebih tinggi dari kartu di sebelahnya |
 | Build Semantic View (halaman builder, tidak digambar) | Tidak digambar | PageHeader bersama, tanpa kartu langkah, Add table Secondary 28, impor definisi Secondary "Import as draft" | Kartu langkah mengulang judul bernomor di bawahnya, dan tiga tombol Primary di satu halaman |
+| ML Models · Aliases kosong (20, tab Aliases) | Satu aksi (pola empty state) | Tanpa aksi; New alias hanya di toolbar | Toolbar tepat di atasnya sudah memegang New alias; dua tombol berlabel sama di satu layar terasa hasil generator |
+| Business Ontology · kanvas kosong (16) | Tidak digambar | Empty state dengan aksi Secondary "Open the list" | Teks lama menyuruh membuka List, padahal toolbar dengan Graph/List tidak tampil saat kanvas kosong; New concept di header tetap satu-satunya Primary |
+| Business Ontology · tampilan List: Published/Latest approved dan status Proposals (tidak digambar) | Tidak digambar | Segmented 26 (segmen 22) dengan jumlah, bukan baris tab kedua bergaris bawah | Dua baris tab bertumpuk terbaca sebagai navigasi ganda; RULES §9 memakai segmented filter untuk penyaring dengan jumlah |
+| Business Ontology · aksi tab Checks, Derived, Evaluation, Domains dan empty state Concepts (tidak digambar) | Tidak digambar | Suggest names, Propose to stewards, Compile now, Run with ontology, New domain dan Propose a concept Secondary; empty state Domains tanpa aksi kembar | New concept di header adalah satu-satunya Primary per tampilan (RULES §4) |
+| Business Ontology · Prepare a release dan Export as OSI di tab Releases (tidak digambar) | Tombol 26 | 28 (size lg) | Berdiri sejajar di samping field Release note 28; tombol 26 di sebelahnya terlihat turun |
 
 ---
 

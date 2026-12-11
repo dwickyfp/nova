@@ -163,8 +163,8 @@ export function EvaluationTab() {
           <Button size='sm' variant='outline' disabled={busy} onClick={() => learn.mutate()}>
             Learn from failures
           </Button>
-          <Button size='sm' disabled={busy} onClick={() => start.mutate('with_ontology')}>
-            <Play className='size-3.5' />
+          <Button size='sm' variant='outline' disabled={busy} onClick={() => start.mutate('with_ontology')}>
+            <Play />
             Run with ontology
           </Button>
         </div>
@@ -189,7 +189,7 @@ export function EvaluationTab() {
         <EmptyState
           icon={FlaskConical}
           title='No evaluation yet'
-          description='Build a gold set from published Semantic Views through the API, then run it here.'
+          description='Build a gold set from published semantic views, then run it here.'
         />
       ) : (
         <div className='overflow-x-auto rounded-xl border'>
@@ -271,7 +271,7 @@ function RunDetail({ run }: { run: EvaluationRun }) {
   return (
     <section className='flex flex-col gap-3'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h3 className='text-sm font-medium'>
+        <h3 className='type-title-section text-foreground'>
           {KIND_LABEL[run.kind]} · {results.data?.length ?? 0} results
         </h3>
         <Select value={outcome} onValueChange={setOutcome}>
@@ -386,7 +386,7 @@ function JoinCandidates({ results, loading }: { results: EvaluationResult[]; loa
   return (
     <section className='flex flex-col gap-3'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h3 className='text-sm font-medium'>
+        <h3 className='type-title-section text-foreground'>
           Join discovery · {joins.filter((item) => item.outcome === 'proposed').length} joins proposed from {joins.length} column pairs
         </h3>
         <Select value={decision} onValueChange={setDecision}>

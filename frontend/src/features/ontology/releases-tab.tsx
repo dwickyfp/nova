@@ -148,10 +148,10 @@ export function ReleasesTab() {
               onChange={(event) => setNote(event.target.value)}
             />
           </div>
-          <Button variant='outline' disabled={prepare.isPending} onClick={() => prepare.mutate()}>
+          <Button variant='outline' size='lg' disabled={prepare.isPending} onClick={() => prepare.mutate()}>
             {prepare.isPending ? 'Preparing' : 'Prepare a release'}
           </Button>
-          <Button variant='ghost' disabled={exportOsi.isPending} onClick={() => exportOsi.mutate()}>
+          <Button variant='ghost' size='lg' disabled={exportOsi.isPending} onClick={() => exportOsi.mutate()}>
             {exportOsi.isPending ? 'Exporting' : 'Export as OSI'}
           </Button>
         </div>

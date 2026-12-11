@@ -364,7 +364,7 @@ function Kpi({
   return (
     <section className='flex min-h-[148px] min-w-0 flex-col rounded-xl border bg-card p-4'>
       <div className='flex items-start justify-between gap-2'>
-        <h3 className='text-sm font-medium'>{title}</h3>
+        <h3 className='type-title-section text-foreground'>{title}</h3>
         {hint ? (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -379,15 +379,15 @@ function Kpi({
       {measured ? (
         <>
           <div className='mt-2 flex flex-wrap items-baseline gap-2'>
-            <span className={cn('text-3xl tabular-nums', tone === 'warning' && 'text-warning-strong')}>{value}</span>
+            <span className={cn('type-figure-large tabular-nums', tone === 'warning' ? 'text-warning-strong' : 'text-foreground')}>{value}</span>
             {delta ? (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span
                     tabIndex={0}
                     className={cn(
-                      'rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums',
-                      delta.good ? 'bg-success/10 text-success-strong' : 'bg-destructive/10 text-destructive'
+                      'inline-flex h-[18px] items-center rounded-sm ps-1 pe-1.5 type-caption-medium tabular-nums',
+                      delta.good ? 'bg-status-success-bg text-status-success' : 'bg-status-danger-bg text-status-danger'
                     )}
                   >
                     {delta.text}
@@ -401,7 +401,7 @@ function Kpi({
         </>
       ) : (
         <p className='mt-2 text-sm text-muted-foreground'>
-          <span className='block text-2xl text-foreground/40'>Not measured</span>
+          <span className='block type-figure-large text-muted-foreground'>Not measured</span>
           {missing}
         </p>
       )}
@@ -420,7 +420,7 @@ function Kpi({
 function Panel({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
     <section className='flex min-w-0 flex-col rounded-xl border bg-card p-4'>
-      <h3 className='text-sm font-medium'>{title}</h3>
+      <h3 className='type-title-section text-foreground'>{title}</h3>
       {subtitle ? <p className='text-xs text-muted-foreground'>{subtitle}</p> : null}
       <div className='mt-3 flex-1'>{children}</div>
     </section>
