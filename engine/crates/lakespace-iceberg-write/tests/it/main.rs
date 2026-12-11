@@ -20,6 +20,7 @@ mod expire;
 mod health;
 mod intent_pg;
 mod maintenance;
+mod manifest_planning;
 mod manifests;
 mod merge;
 mod migrations;
