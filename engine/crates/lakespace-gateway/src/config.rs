@@ -1576,13 +1576,13 @@ mod tests {
                 .is_none()
         );
         let c = GatewayConfig::parse(&file(
-            r#", "distributed": {"scheduler": "lakespace-scheduler:50050", "databases": ["lake"]}"#,
+            r#", "distributed": {"scheduler": "lakespace-worker-scheduler:50050", "databases": ["lake"]}"#,
         ))
         .unwrap();
         let d = c.distributed.unwrap();
         assert_eq!(
             (d.scheduler.as_str(), d.partitions),
-            ("lakespace-scheduler:50050", 16)
+            ("lakespace-worker-scheduler:50050", 16)
         );
         for (bad, why) in [
             (r#"{"scheduler": "s", "databases": ["lake"]}"#, "host:port"),
