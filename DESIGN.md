@@ -272,6 +272,15 @@ Token tanpa padanan di LakeSpace dipetakan ke token terdekat (keputusan D5):
 `--chart-8/9`, ramp tone, `--code-function/type/attr`, `--search-highlight`,
 `--tool-*`, `--pill-*`. Daftarnya ada di rencana implementasi bagian 2a.
 
+### 2.8 Penyimpangan komponen dari desain
+
+Audit frontend atas masukan pemilik (2026-12-12) mengubah ukuran yang terasa
+salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
+
+| Tempat | Desain | Frontend | Alasan |
+|---|---|---|---|
+| Field di kartu Sign in (frame 00) | 28 | 32 | Sama tinggi dengan tombol Sign in 32 di bawahnya; field lebih pendek dari tombolnya terlihat tidak sejajar |
+
 ---
 
 ## 3. Aturan yang ditegakkan (gate)

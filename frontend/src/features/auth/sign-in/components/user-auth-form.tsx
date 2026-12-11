@@ -308,7 +308,12 @@ export function UserAuthForm({
               <FormItem>
                 <FormLabel>New password</FormLabel>
                 <FormControl>
-                  <PasswordInput placeholder="Enter new password" {...field} />
+                  <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
+                    placeholder="Enter new password"
+                    {...field}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -322,6 +327,8 @@ export function UserAuthForm({
                 <FormLabel>Confirm password</FormLabel>
                 <FormControl>
                   <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
                     placeholder="Confirm new password"
                     {...field}
                   />
@@ -359,8 +366,9 @@ export function UserAuthForm({
               <FormItem>
                 <FormLabel>New password</FormLabel>
                 <FormControl>
-                  <Input
-                    type="password"
+                  <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
                     placeholder="Enter new password"
                     {...field}
                   />
@@ -376,8 +384,9 @@ export function UserAuthForm({
               <FormItem>
                 <FormLabel>Confirm password</FormLabel>
                 <FormControl>
-                  <Input
-                    type="password"
+                  <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
                     placeholder="Confirm new password"
                     {...field}
                   />
@@ -410,7 +419,13 @@ export function UserAuthForm({
             <FormItem>
               <FormLabel>Username</FormLabel>
               <FormControl>
-                <Input placeholder="Enter your username" {...field} />
+                <Input
+                  autoComplete="username"
+                  autoFocus
+                  className="h-8"
+                  placeholder="Enter your username"
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -423,7 +438,11 @@ export function UserAuthForm({
             <FormItem>
               <FormLabel>Password</FormLabel>
               <FormControl>
-                <PasswordInput placeholder="********" {...field} />
+                <PasswordInput
+                  autoComplete="current-password"
+                  className="h-8"
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>

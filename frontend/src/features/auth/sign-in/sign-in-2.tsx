@@ -21,7 +21,7 @@ export function SignIn2() {
             </header>
             <UserAuthForm redirectTo={redirect} />
           </section>
-          <p className='type-caption text-center text-muted-foreground'>
+          <p className='mt-3 type-caption text-center text-muted-foreground'>
             Trouble signing in? Ask your administrator to reset your password.
           </p>
         </div>
