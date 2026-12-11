@@ -156,13 +156,13 @@ async def test_a_view_whose_check_fails_stays_a_draft_and_says_so(service):
 
 
 async def test_the_store_refusal_or_a_name_taken_meanwhile_creates_nothing(service):
-    from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
+    from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 
     service.existing["error"] = MetadataPermissionDenied()
     result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
     assert not result["created"]
-    assert "needs CREATE SEMANTIC VIEW on the schema" in result["errors"][0]["message"]
-    service.existing["error"] = MetadataIntegrityViolation()
+    assert "may not store a semantic view" in result["errors"][0]["message"]
+    service.existing["error"] = MetadataConflict()
     result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
     assert not result["created"]
     assert [e["path"] for e in result["errors"]] == ["semantic_model[0].name"]

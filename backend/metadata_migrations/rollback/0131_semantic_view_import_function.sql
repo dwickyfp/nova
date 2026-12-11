@@ -1,12 +1,37 @@
 -- Reverses 0131_semantic_view_import_function.sql. Run only by the metadata
 -- migrator (--revert 131), in maintenance, as the schema owner. Semantic views
 -- the function created stay: they are ordinary views their owners keep. The
--- author and audit triggers go back to the web, agent and maintenance logins.
+-- author and audit triggers go back to the web, agent and maintenance logins,
+-- and the Intelligence write guard to the workload logins writing as
+-- themselves (0022).
 DROP POLICY config_semantic_views_import_call ON lakespace_meta.config_semantic_views;
 DROP POLICY config_semantic_view_versions_import_call
     ON lakespace_meta.config_semantic_view_versions;
 DROP FUNCTION lakespace_meta.create_semantic_view_from_import(
     text,text,text,text,jsonb,text,jsonb);
+
+CREATE OR REPLACE FUNCTION lakespace_meta.intelligence_write_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
+BEGIN
+    IF current_user='lakespace_meta_owner' AND session_user='lakespace_meta_migrator' THEN
+        PERFORM pg_advisory_xact_lock(5642823696587772993);
+        IF NOT coalesce((SELECT maintenance FROM lakespace_meta.deployment_state WHERE singleton),false)
+        THEN RAISE EXCEPTION 'Intelligence import requires maintenance' USING ERRCODE='55000'; END IF;
+    ELSIF current_user IN ('lakespace_meta_web','lakespace_meta_agent','lakespace_meta_automation',
+                           'lakespace_meta_task','lakespace_meta_maintenance')
+          AND TG_OP IN ('INSERT','UPDATE','DELETE') THEN
+        IF TG_OP<>'INSERT' AND TG_ARGV[0]='append_only' THEN
+            RAISE EXCEPTION 'Intelligence history is append-only' USING ERRCODE='42501';
+        END IF;
+        PERFORM pg_advisory_xact_lock_shared(5642823696587772993);
+        IF coalesce((SELECT maintenance FROM lakespace_meta.deployment_state WHERE singleton),true)
+        THEN RAISE EXCEPTION 'Metadata writes require an active epoch' USING ERRCODE='25006'; END IF;
+    ELSE
+        RAISE EXCEPTION 'Intelligence metadata mutation is not authorized' USING ERRCODE='42501';
+    END IF;
+    RETURN NULL;
+END
+$body$;
 
 CREATE OR REPLACE FUNCTION lakespace_meta.semantic_version_author() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog AS $body$

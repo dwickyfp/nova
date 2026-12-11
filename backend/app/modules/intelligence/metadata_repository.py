@@ -159,8 +159,9 @@ class IntelligenceMetadataRepository:
     ) -> str:
         """Create a view from an Ossie import with its first version and check
         report, published when the report passes: one call of the store's
-        ``create_semantic_view_from_import`` (0131), which checks the active
-        role's CREATE SEMANTIC VIEW on the schema. Returns ``ACTIVE`` or
+        ``create_semantic_view_from_import`` (0131), for a bound user. The
+        caller has asked the gateway's AuthorizeCreateSemanticView first; the
+        store cannot resolve a schema's grants by name. Returns ``ACTIVE`` or
         ``DRAFT``. The query login may write nothing else."""
         await self._bound()
         row = await self._one(

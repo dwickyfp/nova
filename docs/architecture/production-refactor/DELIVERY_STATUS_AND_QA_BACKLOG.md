@@ -379,7 +379,12 @@ findings. In particular:
   their own pull requests. One combined change fixes the rest:
   - The database pickers list `catalog.database` from every catalog.
   - A worksheet `CALL` creates a semantic view through migration 0131's
-    function; the query login stays SELECT-only.
+    function; the query login stays SELECT-only. The gateway alone decides
+    CREATE SEMANTIC VIEW. The PR's first version also checked schema grants
+    in the store, which refused every role but ACCOUNTADMIN (schema grants
+    are keyed by engine object ID), and the Intelligence write guard refused
+    the function's own writes. CI showed both; the PR now drops the store
+    check and lets the guard admit the function's writes.
   - Internal databases' stages take the template's stage vendor, and the
     storage user's policy covers `databases/*/_stages/`.
   - `REMOVE @s/file` removes that file.

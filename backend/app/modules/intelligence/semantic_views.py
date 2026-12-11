@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
-from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
+from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import FieldKind, SemanticModelIR
@@ -1444,8 +1444,9 @@ class SemanticViewService:
         stored, stored_ir = self._parse(json.dumps(_flat_for_create(definition)), name)
         view_id = str(uuid4())
         # Checked as a first version (no baseline), then created, checked and
-        # published in one store call that also checks the privilege; the
-        # query process that answers a worksheet's CALL writes nothing else.
+        # published in one store call. The privilege is the gateway's answer
+        # above; the store admits only a bound user. The query process that
+        # answers a worksheet's CALL writes nothing else.
         report = await self._report(
             view_id, {"database_name": database, "active_version": None}, stored, user,
         )
@@ -1455,7 +1456,8 @@ class SemanticViewService:
                     database=database, schema=schema_name, name=name, view_id=view_id,
                     definition=stored, fingerprint=stored_ir.fingerprint, validation=report,
                 )
-        except MetadataIntegrityViolation:
+        except MetadataConflict:
+            # The name was taken after the check above.
             imported.errors.append(Problem(
                 "semantic_model[0].name",
                 f"A semantic view {full_name} already exists; drop it or add a version from "
@@ -1463,8 +1465,7 @@ class SemanticViewService:
             ))
             return answer(imported, status="The semantic view was not created")
         except MetadataPermissionDenied:
-            refusal = (f"The active role may not create a semantic view in {database}."
-                       f"{schema_name}; it needs CREATE SEMANTIC VIEW on the schema")
+            refusal = "This session may not store a semantic view"
             imported.errors.insert(0, Problem("", refusal))
             return answer(imported, status=refusal)
         await self._audit("CREATE", name, user)

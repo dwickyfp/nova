@@ -7,18 +7,21 @@
 --   principal, with its first version and the app's check report. A passing
 --   report publishes the version at once (status ACTIVE); a failing one
 --   leaves a draft. It returns the view's status.
--- * It runs only for a bound USER. The app first asks the gateway's
---   AuthorizeCreateSemanticView on the caller's session, which also accepts
---   the schema's owner. Called by the query login, the function also checks
---   in the store that the active role holds CREATE SEMANTIC VIEW (or ALL) on
---   the schema, directly or through the role hierarchy, or is ACCOUNTADMIN.
---   The store cannot tell who owns an engine schema (that lives in the
---   engine's object catalog), so from a worksheet a schema's owner needs the
---   grant too. The web and agent logins, which may store views directly
---   already, rely on the gateway's answer as before.
+-- * It runs only for a bound USER. The privilege is the gateway's decision:
+--   the app first asks AuthorizeCreateSemanticView on the caller's session,
+--   which checks CREATE SEMANTIC VIEW on the schema (granted, through the
+--   role hierarchy or through the schema's ownership) and refuses otherwise.
+--   The store does not repeat that check, for any login: a schema privilege
+--   is keyed by the engine object catalog's object ID (0069), and that
+--   catalog lives in another database, so the store cannot resolve
+--   <database>.<schema> to the schema whose grants apply. The web and agent
+--   logins already store views directly on the gateway's answer; the query
+--   login now does the same, through this function only.
 -- * The function runs as the owner. Row policies let the owner touch only the
 --   one view the function marks in lakespace.semantic_import for the call;
---   the row guard, author and audit triggers apply as for any create.
+--   the write guard admits the owner for that call only (it otherwise admits
+--   the web, agent and other workload logins writing as themselves), and the
+--   row guard, author and audit triggers apply as for any create.
 -- * The query login gets EXECUTE on this function only; its table grants do
 --   not change. The web and agent logins, which create views directly
 --   already, may call it too, so every Ossie import takes one path.
@@ -31,7 +34,6 @@ CREATE FUNCTION lakespace_meta.create_semantic_view_from_import(
 RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog SET row_security=on AS $body$
 DECLARE
-    v_role text:=lower(current_setting('nova.active_role',true));
     v_valid boolean;
 BEGIN
     IF NOT (session_user IN ('lakespace_meta_web','lakespace_meta_agent','lakespace_meta_query')
@@ -51,21 +53,6 @@ BEGIN
     IF jsonb_typeof(p_validation) IS DISTINCT FROM 'object'
        OR jsonb_typeof(p_validation->'valid') IS DISTINCT FROM 'boolean' THEN
         RAISE EXCEPTION 'A check report is required' USING ERRCODE='22023';
-    END IF;
-    IF session_user='lakespace_meta_query' AND NOT EXISTS (
-        WITH RECURSIVE held(role_name) AS (
-            SELECT v_role::varchar
-            UNION
-            SELECT g.granted_role FROM lakespace_meta.lakespace_role_grants g
-              JOIN held h ON g.grantee_role=h.role_name)
-        SELECT 1 FROM held h WHERE h.role_name='accountadmin'
-        UNION ALL
-        SELECT 1 FROM lakespace_meta.lakespace_scope_privileges s
-          JOIN held h ON s.grantee_role=h.role_name
-         WHERE s.scope='schema' AND s.database_name=p_database AND s.schema_name=p_schema
-           AND s.privilege IN ('CREATE SEMANTIC VIEW','ALL')) THEN
-        RAISE EXCEPTION 'The active role needs CREATE SEMANTIC VIEW on schema %.%',
-            p_database, p_schema USING ERRCODE='42501';
     END IF;
     v_valid:=(p_validation->>'valid')::boolean;
     PERFORM set_config('lakespace.semantic_import',p_view_id,true);
@@ -111,6 +98,38 @@ CREATE POLICY config_semantic_view_versions_import_call
            AND view_id=nullif(current_setting('lakespace.semantic_import',true),''))
     WITH CHECK (session_user IN ('lakespace_meta_web','lakespace_meta_agent','lakespace_meta_query')
            AND view_id=nullif(current_setting('lakespace.semantic_import',true),''));
+
+-- The Intelligence write guard (0022) admits a workload login writing as
+-- itself. Inside the function above the writer is the owner, so the guard
+-- also admits the owner on the semantic view tables while the function has
+-- marked a view, from the three logins that may call it, outside maintenance.
+CREATE OR REPLACE FUNCTION lakespace_meta.intelligence_write_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
+BEGIN
+    IF current_user='lakespace_meta_owner' AND session_user='lakespace_meta_migrator' THEN
+        PERFORM pg_advisory_xact_lock(5642823696587772993);
+        IF NOT coalesce((SELECT maintenance FROM lakespace_meta.deployment_state WHERE singleton),false)
+        THEN RAISE EXCEPTION 'Intelligence import requires maintenance' USING ERRCODE='55000'; END IF;
+    ELSIF (current_user IN ('lakespace_meta_web','lakespace_meta_agent','lakespace_meta_automation',
+                            'lakespace_meta_task','lakespace_meta_maintenance')
+           OR (current_user='lakespace_meta_owner'
+               AND session_user IN ('lakespace_meta_web','lakespace_meta_agent','lakespace_meta_query')
+               AND TG_TABLE_NAME IN ('config_semantic_views','config_semantic_view_versions')
+               AND TG_OP IN ('INSERT','UPDATE')
+               AND nullif(current_setting('lakespace.semantic_import',true),'') IS NOT NULL))
+          AND TG_OP IN ('INSERT','UPDATE','DELETE') THEN
+        IF TG_OP<>'INSERT' AND TG_ARGV[0]='append_only' THEN
+            RAISE EXCEPTION 'Intelligence history is append-only' USING ERRCODE='42501';
+        END IF;
+        PERFORM pg_advisory_xact_lock_shared(5642823696587772993);
+        IF coalesce((SELECT maintenance FROM lakespace_meta.deployment_state WHERE singleton),true)
+        THEN RAISE EXCEPTION 'Metadata writes require an active epoch' USING ERRCODE='25006'; END IF;
+    ELSE
+        RAISE EXCEPTION 'Intelligence metadata mutation is not authorized' USING ERRCODE='42501';
+    END IF;
+    RETURN NULL;
+END
+$body$;
 
 -- A version the function stores records its author, as one the web or agent
 -- login stores does (0097).
