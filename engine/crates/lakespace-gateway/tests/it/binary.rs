@@ -1394,7 +1394,7 @@ mod iceberg_stack {
             Some("units")
         );
         // An informational PRIMARY KEY: its columns are NOT NULL and the
-        // table's identifier fields, in key order; nothing enforces it.
+        // table's identifier fields; nothing enforces it.
         let keyed = format!("{m}_keyed");
         query(
             cy,
@@ -1412,7 +1412,10 @@ mod iceberg_stack {
             .metadata()
             .current_schema()
             .clone();
-        assert_eq!(schema.identifier_field_ids().collect::<Vec<_>>(), [2, 1]);
+        // Iceberg keeps identifier fields as a set: the key's order is not stored.
+        let mut identifiers: Vec<i32> = schema.identifier_field_ids().collect();
+        identifiers.sort();
+        assert_eq!(identifiers, [1, 2]);
         let required: Vec<bool> = schema
             .as_struct()
             .fields()

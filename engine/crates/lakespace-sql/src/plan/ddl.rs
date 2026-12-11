@@ -89,8 +89,9 @@ pub struct NewTable {
     pub comment: Option<String>,
     /// The time travel and undrop window, in days.
     pub retention_days: Option<u32>,
-    /// The informational `PRIMARY KEY` columns, in order: not enforced,
-    /// kept as the table's Iceberg identifier fields. Each is `NOT NULL`.
+    /// The informational `PRIMARY KEY` columns, as written: not enforced,
+    /// kept as the table's Iceberg identifier fields (a set, so the order
+    /// is not stored). Each is `NOT NULL`.
     pub primary_key: Vec<String>,
 }
 

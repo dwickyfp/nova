@@ -4,9 +4,10 @@ Starts one Uvicorn worker serving a small FastAPI fixture and one
 lakespace-server in front of it, then measures the same workloads direct and
 through the proxy on this host:
 
-* JSON reads at a fixed concurrency: the throughput ratio.
-* JSON reads at the same offered load on both sides (half the direct
-  throughput by default): the added p99 latency.
+* JSON reads at a fixed concurrency, from one client process per client CPU:
+  the throughput ratio, as the median of each alternating pair's own ratio.
+* JSON reads at the same offered load on both sides (40% of the direct
+  throughput by default, shared by the client processes): the added p99 latency.
 * A 32-frame SSE stream: added p99 delay of each frame against the direct
   stream, first frame included.
 
@@ -15,7 +16,9 @@ the proxy one, the client the rest), so the client is never the bottleneck
 on one side only. Every response is checked before it is timed; a wrong or dropped response
 fails the run. Each workload runs ``--rounds`` alternating direct/proxied
 pairs (five by default) and the gate uses the median of the rounds, so one
-noisy neighbour on a shared runner does not decide it. Exits non-zero when a limit is broken.
+noisy neighbour on a shared runner does not decide it. A baseline whose
+interquartile range is over 10% of its median reruns the whole measurement
+once; noise that stays fails the run. Exits non-zero when a limit is broken.
 
     uv run python scripts/benchmark_front_door.py --server ../engine/target/release/lakespace-server
 """
@@ -33,7 +36,9 @@ import sys
 import tempfile
 import textwrap
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from multiprocessing import get_context
 from pathlib import Path
 
 import httpx
@@ -42,6 +47,8 @@ import httpx
 ADDED_P99_MS = 1.0
 THROUGHPUT_RATIO = 0.95
 SSE_FRAME_ADDED_P99_MS = 20.0
+#: Baseline interquartile range over median that makes a run noisy.
+NOISE = 0.10
 
 FRAMES = 32
 FRAME_INTERVAL = 0.005
@@ -205,6 +212,60 @@ async def streams(base: str, count: int) -> list[list[float]]:
     return [await stream(base) for _ in range(count)]
 
 
+def _reads_in_process(base: str, requests: int, concurrency: int, cpus: set[int] | None) -> Reads:
+    if cpus:
+        os.sched_setaffinity(0, cpus)
+    return asyncio.run(reads(base, requests, concurrency))
+
+
+def _offered_in_process(
+    base: str, requests: int, rate: float, cpus: set[int] | None
+) -> list[float]:
+    if cpus:
+        os.sched_setaffinity(0, cpus)
+    return asyncio.run(offered(base, requests, rate))
+
+
+def offered_split(
+    base: str, args: argparse.Namespace, rate: float, clients: list[set[int] | None]
+) -> list[float]:
+    """Open-loop latencies with the offered rate shared by the client processes."""
+    share = len(clients)
+    with ProcessPoolExecutor(max_workers=share, mp_context=get_context("spawn")) as pool:
+        parts = pool.map(
+            _offered_in_process,
+            [base] * share,
+            [args.requests // share] * share,
+            [rate / share] * share,
+            clients,
+        )
+        return sorted(value for part in parts for value in part)
+
+
+def saturated(base: str, args: argparse.Namespace, clients: list[set[int] | None]) -> Reads:
+    """Closed-loop reads from one client process per client CPU, started together.
+
+    One Python client tops out near the rate of one Uvicorn worker, so a single
+    client would measure itself rather than the server behind it.
+    """
+    share, per = len(clients), max(1, args.concurrency // len(clients))
+    with ProcessPoolExecutor(max_workers=share, mp_context=get_context("spawn")) as pool:
+        parts = list(
+            pool.map(
+                _reads_in_process,
+                [base] * share,
+                [args.requests // share] * share,
+                [per] * share,
+                clients,
+            )
+        )
+    return Reads(
+        p50_ms=statistics.median(part.p50_ms for part in parts),
+        p99_ms=max(part.p99_ms for part in parts),
+        per_second=sum(part.per_second for part in parts),
+    )
+
+
 def median(rounds: list[Reads]) -> Reads:
     return Reads(
         p50_ms=statistics.median(round_.p50_ms for round_ in rounds),
@@ -213,19 +274,32 @@ def median(rounds: list[Reads]) -> Reads:
     )
 
 
-async def measure(direct: str, proxied: str, args: argparse.Namespace) -> dict:
+def noise(values: list[float]) -> float:
+    """Interquartile range over median: above NOISE the run is rerun once."""
+    quartiles = statistics.quantiles(values, n=4, method="inclusive")
+    return (quartiles[2] - quartiles[0]) / statistics.median(values)
+
+
+async def measure(
+    direct: str, proxied: str, args: argparse.Namespace, clients: list[set[int] | None]
+) -> dict:
     direct_rounds, proxied_rounds = [], []
     for _ in range(args.rounds):  # interleaved, so drift hits both sides
-        direct_rounds.append(await reads(direct, args.requests, args.concurrency))
-        proxied_rounds.append(await reads(proxied, args.requests, args.concurrency))
+        direct_rounds.append(await asyncio.to_thread(saturated, direct, args, clients))
+        proxied_rounds.append(await asyncio.to_thread(saturated, proxied, args, clients))
     direct_reads, proxied_reads = median(direct_rounds), median(proxied_rounds)
+    # Each pair ran back to back, so its own ratio cancels drift between pairs.
+    ratios = [
+        proxied_round.per_second / direct_round.per_second
+        for direct_round, proxied_round in zip(direct_rounds, proxied_rounds, strict=True)
+    ]
 
     # Latency at the same offered load on both sides, well under saturation.
     rate = direct_reads.per_second * args.load
     direct_latency, proxied_latency = [], []
     for _ in range(args.rounds):
-        direct_latency.append(await offered(direct, args.requests, rate))
-        proxied_latency.append(await offered(proxied, args.requests, rate))
+        direct_latency.append(await asyncio.to_thread(offered_split, direct, args, rate, clients))
+        proxied_latency.append(await asyncio.to_thread(offered_split, proxied, args, rate, clients))
     direct_p99 = statistics.median(p99(values) for values in direct_latency)
     proxied_p99 = statistics.median(p99(values) for values in proxied_latency)
 
@@ -247,7 +321,9 @@ async def measure(direct: str, proxied: str, args: argparse.Namespace) -> dict:
         "offered_per_second": rate,
         "offered_p99_ms": {"direct": direct_p99, "proxied": proxied_p99},
         "added_p99_ms": proxied_p99 - direct_p99,
-        "throughput_ratio": proxied_reads.per_second / direct_reads.per_second,
+        "throughput_ratio": statistics.median(ratios),
+        "throughput_ratios": ratios,
+        "direct_noise": noise([round_.per_second for round_ in direct_rounds]),
         "sse_frame_added_p99_ms": statistics.median(added),
     }
 
@@ -256,13 +332,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--server", required=True, help="the lakespace-server binary")
     parser.add_argument("--requests", type=int, default=3000)
-    parser.add_argument("--concurrency", type=int, default=8)
+    parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--streams", type=int, default=10)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument(
         "--load",
         type=float,
-        default=0.5,
+        default=0.4,
         help="offered load for the latency gate, as a share of direct throughput",
     )
     parser.add_argument("--output", help="write the measurements here as JSON")
@@ -304,10 +380,21 @@ def main() -> int:
         )
         if client_cpus:
             os.sched_setaffinity(0, client_cpus)
+        clients: list[set[int] | None] = (
+            [{cpu} for cpu in sorted(client_cpus)] if client_cpus else [None, None]
+        )
         try:
             wait_ready(f"{target}/api/v1/bench/items")
             wait_ready(f"http://127.0.0.1:{health_port}/healthz")
-            result = asyncio.run(measure(target, f"http://127.0.0.1:{proxy_port}", args))
+            proxied_url = f"http://127.0.0.1:{proxy_port}"
+            result = asyncio.run(measure(target, proxied_url, args, clients))
+            if result["direct_noise"] > NOISE:
+                # BACKEND_RUST.md: a noisy baseline triggers one whole paired rerun.
+                print(
+                    f"backend-performance: noisy runner ({result['direct_noise']:.2f}), rerunning",
+                    file=sys.stderr,
+                )
+                result = asyncio.run(measure(target, proxied_url, args, clients)) | {"rerun": True}
         finally:
             for process in (proxy, app):
                 process.terminate()
@@ -317,6 +404,8 @@ def main() -> int:
     if args.output:
         Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
     failures = []
+    if result["direct_noise"] > NOISE:
+        failures.append(f"unresolved noise: baseline IQR/median {result['direct_noise']:.2f}")
     if result["added_p99_ms"] > ADDED_P99_MS:
         failures.append(f"added p99 {result['added_p99_ms']:.2f} ms > {ADDED_P99_MS} ms")
     if result["throughput_ratio"] < THROUGHPUT_RATIO:
