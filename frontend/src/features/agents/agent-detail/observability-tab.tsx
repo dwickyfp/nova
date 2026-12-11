@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ChevronDown, ChevronLeft, ChevronRight, CircleX, Search, X } from 'lucide-react'
@@ -319,7 +320,7 @@ export function AgentObservabilityTab({ agentId, agentName }: { agentId: string;
                       <TableCell className='text-end tabular-nums'>{row.tool_calls ?? '—'}</TableCell>
                       <TableCell className='text-end tabular-nums'>{row.total_tokens.toLocaleString()}</TableCell>
                       <TableCell className='text-end tabular-nums'>
-                        {row.duration_ms == null ? '—' : `${(row.duration_ms / 1000).toFixed(1)} s`}
+                        {formatDuration(row.duration_ms)}
                       </TableCell>
                       <TableCell>
                         <StatusBadge tone={status.tone}>{status.label}</StatusBadge>

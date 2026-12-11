@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -16,7 +17,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatRelativeTime } from '@/features/dashboard/home-data'
 import { dayAndTime } from '@/features/database-explorer/object-format'
-import { TableCard } from '@/features/monitoring/components/lake-kit'
+import { LakeEmpty, SkeletonRows, TableCard } from '@/features/monitoring/components/lake-kit'
 import { api } from '@/lib/api-client'
 import { SectionHeading, Tag } from './lake-kit'
 
@@ -206,7 +207,7 @@ export function AiSearchSection({
         <div key={result.index} className="flex flex-col gap-4">
           <p className='type-caption text-muted-foreground'>
             {result.data.hits.length} {result.data.hits.length === 1 ? 'result' : 'results'} in {result.index}
-            {result.data.elapsed_ms !== undefined ? ` · ${result.data.elapsed_ms} ms` : ''}
+            {result.data.elapsed_ms !== undefined ? ` · ${formatDuration(result.data.elapsed_ms)}` : ''}
           </p>
           {result.data.hits.length ? (
             <ul className='flex max-h-[283px] flex-col gap-2 overflow-y-auto' aria-label='Search results'>
@@ -233,59 +234,63 @@ export function AiSearchSection({
         </div>
       ))}
       <SectionHeading title='Indexes' count={loading ? undefined : indexes.length} />
-      <TableCard>
-        {/* The fixed columns take 600 px; below this width the table scrolls
-            instead of squeezing Index to nothing (QA D13). */}
-        <Table className='min-w-[760px] table-fixed'>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Index</TableHead>
-              <TableHead className='w-[220px]'>Source</TableHead>
-              <TableHead className='w-[120px] text-end'>Chunks</TableHead>
-              <TableHead className='w-[140px]'>Refreshed</TableHead>
-              <TableHead className='w-[120px]'>Status</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableRow><TableCell colSpan={5} className='text-muted-foreground'>Loading indexes…</TableCell></TableRow>
-            ) : error ? (
+      {!loading && !error && !indexes.length ? (
+        <TableCard>
+          <LakeEmpty icon={Layers} title='No indexes yet' description='New index builds one from a table or a stage.' />
+        </TableCard>
+      ) : (
+        <TableCard>
+          {/* The fixed columns take 600 px; below this width the table scrolls
+              instead of squeezing Index to nothing (QA D13). */}
+          <Table className='min-w-[760px] table-fixed'>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={5}>
-                  <span role='alert' className='text-destructive'>Could not load search indexes. </span>
-                  <Button size='sm' variant='ghost' onClick={retry}>Retry</Button>
-                </TableCell>
+                <TableHead>Index</TableHead>
+                <TableHead className='w-[220px]'>Source</TableHead>
+                <TableHead className='w-[120px] text-end'>Chunks</TableHead>
+                <TableHead className='w-[140px]'>Refreshed</TableHead>
+                <TableHead className='w-[120px]'>Status</TableHead>
               </TableRow>
-            ) : !indexes.length ? (
-              <TableRow>
-                <TableCell colSpan={5} className='whitespace-normal text-muted-foreground'>
-                  No indexes yet. New index builds one from a table or a stage.
-                </TableCell>
-              </TableRow>
-            ) : (
-              indexes.map((index) => {
-                const state = indexState(index)
-                return (
-                  <TableRow key={index.name} className='group'>
-                    <TableCell className='truncate type-body-medium'>{index.name}</TableCell>
-                    <TableCell className='truncate type-mono text-ink-secondary'>{index.source_relation}</TableCell>
-                    <TableCell className='text-end tabular-nums'>
-                      {index.indexed_rows != null && index.active_version ? index.indexed_rows.toLocaleString('en-US') : '—'}
-                    </TableCell>
-                    <TableCell>{refreshedText(index)}</TableCell>
-                    <TableCell>
-                      <span className='flex items-center justify-between gap-1'>
-                        <span title={index.pause_reason}><StatusBadge tone={state.tone}>{state.label}</StatusBadge>{index.pause_reason && <span className="block type-caption">{index.pause_reason}</span>}</span>
-                        <IndexMenu index={index} busy={busy} run={run} onDelete={onDelete} />
-                      </span>
-                    </TableCell>
-                  </TableRow>
-                )
-              })
-            )}
-          </TableBody>
-        </Table>
-      </TableCard>
+            </TableHeader>
+            <TableBody>
+              {loading ? (
+                <TableRow className='hover:bg-transparent'>
+                  <TableCell colSpan={5} className='h-auto p-0'>
+                    <SkeletonRows rows={3} label='Loading indexes' />
+                  </TableCell>
+                </TableRow>
+              ) : error ? (
+                <TableRow>
+                  <TableCell colSpan={5}>
+                    <span role='alert' className='text-destructive'>Could not load search indexes. </span>
+                    <Button size='sm' variant='ghost' onClick={retry}>Retry</Button>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                indexes.map((index) => {
+                  const state = indexState(index)
+                  return (
+                    <TableRow key={index.name} className='group'>
+                      <TableCell className='truncate type-body-medium'>{index.name}</TableCell>
+                      <TableCell className='truncate type-mono text-ink-secondary'>{index.source_relation}</TableCell>
+                      <TableCell className='text-end tabular-nums'>
+                        {index.indexed_rows != null && index.active_version ? index.indexed_rows.toLocaleString('en-US') : '—'}
+                      </TableCell>
+                      <TableCell>{refreshedText(index)}</TableCell>
+                      <TableCell>
+                        <span className='flex items-center justify-between gap-1'>
+                          <span title={index.pause_reason}><StatusBadge tone={state.tone}>{state.label}</StatusBadge>{index.pause_reason && <span className="block type-caption">{index.pause_reason}</span>}</span>
+                          <IndexMenu index={index} busy={busy} run={run} onDelete={onDelete} />
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
+              )}
+            </TableBody>
+          </Table>
+        </TableCard>
+      )}
     </section>
   )
 }

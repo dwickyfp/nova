@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { useState } from 'react'
 import { Eye, Info, LayoutDashboard, MessageSquare, Table, Terminal, Workflow, type LucideIcon } from 'lucide-react'
 import { useAssistant } from '@/features/assistant'
@@ -32,10 +33,9 @@ const USED_BY_ICONS: Array<[RegExp, LucideIcon]> = [
 const usedByIcon = (kind: string) => USED_BY_ICONS.find(([pattern]) => pattern.test(kind))?.[1] ?? Table
 const kindLabel = (ownerType: string) => ownerType.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
 
-/** "0.4 s" from milliseconds; one decimal under a minute. */
+/** "0.4 s" from milliseconds, in the shared duration format. */
 export function seconds(ms: number): string {
-  if (ms < 10_000) return `${(ms / 1000).toFixed(1)} s`
-  return ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`
+  return formatDuration(ms)
 }
 
 /** The statement without its CREATE … AS prefix is what the card shows when the engine gives no DDL. */

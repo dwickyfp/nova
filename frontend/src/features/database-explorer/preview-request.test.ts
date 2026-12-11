@@ -46,8 +46,8 @@ describe('previewRequest', () => {
 describe('formatElapsed', () => {
   it('reads at a glance at every scale', () => {
     expect(formatElapsed(434.8)).toBe('435 ms')
-    expect(formatElapsed(5_033)).toBe('5.0 s')
-    expect(formatElapsed(162_094.64)).toBe('2 min 42 s')
-    expect(formatElapsed(120_000)).toBe('2 min')
+    expect(formatElapsed(5_033)).toBe('5 s')
+    expect(formatElapsed(162_094.64)).toBe('2m 42s')
+    expect(formatElapsed(120_000)).toBe('2m 00s')
   })
 })

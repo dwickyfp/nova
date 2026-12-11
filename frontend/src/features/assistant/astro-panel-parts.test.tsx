@@ -42,11 +42,11 @@ function withClient(node: React.ReactNode) {
 }
 
 describe("formatSeconds", () => {
-  it("keeps a tenth under ten seconds, whole seconds after, then minutes", () => {
-    expect(formatSeconds(200)).toBe("0.2 s");
+  it("uses the shared duration format", () => {
+    expect(formatSeconds(200)).toBe("200 ms");
     expect(formatSeconds(1800)).toBe("1.8 s");
     expect(formatSeconds(12_000)).toBe("12 s");
-    expect(formatSeconds(64_000)).toBe("1 min 4 s");
+    expect(formatSeconds(64_000)).toBe("1m 04s");
   });
 });
 

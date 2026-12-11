@@ -292,7 +292,7 @@ function ResizableExplorerSidebar({
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder='Filter objects'
               aria-label='Filter objects'
-              className='px-[27px]'
+              className='h-[26px] rounded-(--radius-nav) border-shell px-[27px]'
             />
             <Popover open={catalogSearchOpen} onOpenChange={setCatalogSearchOpen}>
               <PopoverTrigger asChild>

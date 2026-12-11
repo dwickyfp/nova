@@ -309,6 +309,10 @@ salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
 | Home · kartu angka yang tidak dicatat engine (01, Rows scanned) | Angka dengan footer jendela waktu ("Last 24 hours") | "—" dengan footer "Not recorded" | Engine tidak mencatat rows scanned untuk setiap pernyataan; footer jendela waktu di bawah tanda pisah terbaca seperti nol, padahal nilainya memang tidak ada |
 | Home · kartu Query volume, Pinned, Activity dan Recent work gagal dimuat (tidak digambar) | Pola error frame 83 dengan Try again dan Production Health | Kartu error frame 83 dengan Try again saja, tanpa tautan Production Health | Kartu Home kecil dan dipakai semua role; Production Health hanya bisa dibuka admin, jadi tautannya menjadi jalan buntu bagi role lain. Teks lama ("could not be loaded" sebagai caption abu-abu, atau ajakan Pin saat pin gagal dimuat) tidak membedakan gagal dari kosong |
 | Docs · tombol Search docs di Compact (70, tidak digambar untuk ponsel) | Search field 26 berbingkai | Tombol ikon 44 tanpa bingkai, ikon 20 | Sama dengan tombol Search di top bar aplikasi pada Compact dan tombol menu di sebelahnya; kotak putih 44 di tepi layar terlihat terpotong |
+| Database Explorer · grup pohon yang dibuka (04) | Statis | Tanpa animasi slideDown 200 ms saat grup membuka/menutup | Sama dengan chevron pohon: konten yang meluncur turun terbaca sebagai dekorasi, frame menggambarnya statis |
+| AI Search · Indexes kosong (17) | Satu aksi (pola empty state) | Empty state tanpa aksi, tanpa tabel berheader; New index hanya di header | Tombol New index di header sudah satu-satunya Primary (RULES §4); tabel berheader dengan satu baris keterangan terbaca seperti tabel rusak |
+| Workspaces · header Query history (02h) | Hanya tombol collapse "—" | Tanpa tombol tutup "×"; menyembunyikan panel pindah ke File menu (Hide query history / Show query history) | Frame hanya menggambar "—"; tutup tetap tersedia karena frame 02n/02o menggambar keadaan tertutup |
+| Active queries · lama berjalan di bawah satu detik (51e) | Tidak digambar | "Under 1 s" | Server menghitung detik bulat; "0 ms" atau "0 s" terbaca seolah kueri tidak berjalan |
 
 ---
 

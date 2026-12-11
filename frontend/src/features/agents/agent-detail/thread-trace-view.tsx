@@ -1,3 +1,4 @@
+import { formatDuration as formatSharedDuration } from "@/lib/format";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -2923,13 +2924,9 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-/** "120 ms", "1.8 s", "2m 4s" (frame O2). */
+/** "120 ms", "1.8 s", "2m 04s" (frame O2): the shared duration format. */
 function formatDuration(milliseconds: number): string {
-  if (milliseconds < 1000) return `${Math.max(0, Math.round(milliseconds))} ms`;
-  if (milliseconds < 60_000) return `${(Math.round(milliseconds / 100) / 10).toFixed(1)} s`;
-  const minutes = Math.floor(milliseconds / 60_000);
-  const seconds = Math.round((milliseconds % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
+  return formatSharedDuration(Math.max(0, milliseconds));
 }
 /** "09:12", or "09:13:04" with seconds; an offset in milliseconds is added first. */
 function clockTime(value: string, offsetMs = 0, seconds = false): string {

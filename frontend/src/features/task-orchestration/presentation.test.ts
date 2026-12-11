@@ -55,12 +55,12 @@ describe("formatDuration", () => {
   it("formats sub-second durations in milliseconds", () => {
     expect(
       formatDuration("2026-09-18T03:00:00.000Z", "2026-09-18T03:00:00.250Z"),
-    ).toBe("250ms");
+    ).toBe("250 ms");
   });
 
   it("formats durations over a minute with minutes and seconds", () => {
     expect(formatDuration("2026-09-18T03:00:00Z", "2026-09-18T03:02:05Z")).toBe(
-      "2m 5s",
+      "2m 05s",
     );
   });
 
@@ -132,6 +132,7 @@ describe("Tasks list wording (frame 08)", () => {
     expect(formatAverageTime(42_000)).toBe("42 s");
     expect(formatAverageTime(63_000)).toBe("1m 03s");
     expect(formatAverageTime(542_000)).toBe("9m 02s");
+    expect(formatAverageTime(212)).toBe("212 ms");
     expect(formatAverageTime(null)).toBe("—");
   });
 

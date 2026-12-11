@@ -145,8 +145,9 @@ Linux), and type at least two letters. The results are:
 - the pages and settings that match, including **Customize sidebar** and
   **Connection details**.
 - **Actions**: **Ask Astro about** what you typed starts a new Astro chat about
-  the first table found, and **New query on** what you typed creates a SQL file
-  that reads that table and opens it. Hold ⌥ (Alt) and press **N** or **Q** to
+  the first table found. When a table, view or materialized view matches,
+  **New query on** that table creates a SQL file that reads it and opens it;
+  pages and settings never offer it. Hold ⌥ (Alt) and press **N** or **Q** to
   run them from the keyboard.
 
 Use the arrow keys to move and Enter to open. ⌘Enter (Ctrl+Enter) opens a

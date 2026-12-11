@@ -39,6 +39,7 @@ import {
 } from '@/features/intelligence/lake-kit'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
+import { formatSeconds } from '@/lib/format'
 import { FigureCard, type FigureTrend } from '@/components/ui/figure-card'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -101,7 +102,6 @@ const lifecycleOf = (agent: Agent): Lifecycle => agent.lifecycle ?? (agent.pause
 const helpfulShare = (usage?: AgentUsage | null) =>
   usage && usage.rated > 0 ? usage.helpful / usage.rated : null
 
-const formatSeconds = (seconds: number) => `${seconds.toFixed(1)} s`
 
 /** "+1", "+14%", "+2.3%" or "+0.8 s"; the tone says whether the change is good news. */
 function trend(change: number | null, label: string, goodWhenUp = true): FigureTrend | undefined {

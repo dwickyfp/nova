@@ -1,3 +1,4 @@
+import { formatDuration as formatSharedDuration } from "@/lib/format";
 import { formatSql } from "@/lib/format-sql";
 import type { StatusTone } from "@/components/ui/status-badge";
 import type { GraphRunState, ScheduleKind, TaskRunState } from "./api";
@@ -18,30 +19,15 @@ export function formatTimestamp(value: string | null | undefined): string {
   });
 }
 
+/** How long a run took, from its start and finish times, in the shared format. */
 export function formatDuration(
   startedAt: string | null | undefined,
   finishedAt: string | null | undefined,
 ): string {
   if (!startedAt || !finishedAt) return "—";
-  const durationMs =
-    new Date(finishedAt).getTime() - new Date(startedAt).getTime();
-  if (Number.isNaN(durationMs) || durationMs < 0) return "—";
-  if (durationMs < 1000) return `${durationMs}ms`;
-
-  const seconds = durationMs / 1000;
-  if (seconds < 60) return `${seconds.toFixed(2)}s`;
-
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = Math.round(seconds % 60);
-  if (minutes < 60) {
-    return remainingSeconds > 0
-      ? `${minutes}m ${remainingSeconds}s`
-      : `${minutes}m`;
-  }
-
-  const hours = Math.floor(minutes / 60);
-  const remainingMinutes = minutes % 60;
-  return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
+  return formatSharedDuration(
+    new Date(finishedAt).getTime() - new Date(startedAt).getTime(),
+  );
 }
 
 const SUCCESS_STATES = new Set(["success"]);
@@ -177,12 +163,7 @@ export function describeSchedule(
 
 /** Average run time for the list: "42 s", "1m 03s", "1h 05m". */
 export function formatAverageTime(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${pad(seconds % 60)}s`;
-  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+  return formatSharedDuration(ms);
 }
 
 function zonedParts(date: Date, timeZone: string) {

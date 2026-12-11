@@ -141,12 +141,7 @@ function trimFixed(value: number): string {
   return value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2).replace(/\.?0+$/, "");
 }
 
-export function formatDuration(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
-  return `${(ms / 60_000).toFixed(1)} min`;
-}
+export { formatDuration } from "@/lib/format";
 
 /** Runs per local hour of the day, 0–23. */
 export function hourlyCounts(runs: QueryRun[]): number[] {

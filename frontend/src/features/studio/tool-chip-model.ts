@@ -1,3 +1,4 @@
+import { formatDuration as formatSharedDuration } from "@/lib/format";
 import type { CitationBlock } from "@/features/assistant/types";
 import type { RailStep } from "./thought-turn";
 
@@ -233,13 +234,10 @@ export function toolChips(
   return { chips: [...chips.values()], sources };
 }
 
-/** A duration the way the rail reads it: "640 ms", "2.4 s", "1 m 5 s". */
+/** A duration the way the rail reads it, in the shared format: "640 ms", "2.4 s", "1m 05s". */
 export function formatDuration(ms: number | undefined): string | undefined {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return undefined;
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
-  return `${Math.floor(seconds / 60)} m ${Math.round(seconds % 60)} s`;
+  return formatSharedDuration(ms);
 }
 
 /** Suggested questions, once each, without any that only name a tool. */

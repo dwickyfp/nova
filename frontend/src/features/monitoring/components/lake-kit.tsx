@@ -907,7 +907,7 @@ export function SkeletonRows({
         <div
           key={i}
           style={{ height }}
-          className='flex items-center gap-3 border-b border-divider px-2.5 last:border-b-0'
+          className='flex shrink-0 items-center gap-3 border-b border-divider px-2.5 last:border-b-0'
         >
           <span className='h-2.5 w-36 rounded-[5px] bg-emphasis' />
           <span className='h-2 flex-1 rounded-xs bg-muted' />

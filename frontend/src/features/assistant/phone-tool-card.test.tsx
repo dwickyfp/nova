@@ -17,7 +17,7 @@ describe("PhoneToolCard", () => {
       <PhoneToolCard toolCall={{ ...finance, status: "done", chat_sources: null }} role="ANALYST" startedAt={0} endedAt={800} />,
     );
     await expect.element(screen.getByText("Query data")).toBeVisible();
-    await expect.element(screen.getByText("Done · 0.8 s")).toBeVisible();
+    await expect.element(screen.getByText("Done · 800 ms")).toBeVisible();
   });
 
   it("asks in a sheet and can allow the source for the rest of the chat", async () => {

@@ -198,7 +198,7 @@ export function TreeNodeRow({
               {figure}
             </button>
           </CollapsibleTrigger>
-          <CollapsibleContent className='CollapsibleContent'>
+          <CollapsibleContent>
             <ul className='mt-px flex flex-col gap-px'>
               {node.children?.map((child) => (
                 <TreeNodeRow

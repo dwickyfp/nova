@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, CircleX, LoaderCircle, Play, Plus, RotateCcw, X } from 'lucide-react'
@@ -126,7 +127,7 @@ function StepRows({ turn }: { turn: TestTurn }) {
             )}
             <span className='min-w-0 flex-1 truncate type-body'>
               {tool.label}
-              {tool.durationMs ? ` · ${(tool.durationMs / 1000).toFixed(1)} s` : ''}
+              {tool.durationMs ? ` · ${formatDuration(tool.durationMs)}` : ''}
             </span>
             {tool.detail ? <span className='max-w-[45%] truncate type-caption text-muted-foreground'>{tool.detail}</span> : null}
           </li>

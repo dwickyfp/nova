@@ -1,3 +1,4 @@
+import { formatSeconds } from '@/lib/format'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
@@ -156,7 +157,7 @@ export function AgentUsage({ agentId, agentName = 'agent' }: { agentId: string; 
               },
               { label: 'People', value: data ? data.people.toLocaleString() : '—' },
               { label: 'Helpful', value: data ? percent(data.helpful, data.rated) : '—' },
-              { label: 'Avg time', value: data?.avg_seconds != null ? `${data.avg_seconds.toFixed(1)} s` : '—' },
+              { label: 'Avg time', value: formatSeconds(data?.avg_seconds) },
               {
                 label: 'Tokens',
                 value: data ? compact.format(data.tokens) : '—',

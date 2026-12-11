@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { Fragment, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -211,7 +212,7 @@ function Preview({ view, version, metric, dimensions }: {
     </div> : <>
       <p className='type-caption text-muted-foreground'>
         As {role} · {rows.length} row{rows.length === 1 ? '' : 's'}{result.data?.truncated ? ' (first rows)' : ''}
-        {typeof result.data?.elapsed_ms === 'number' ? ` · ${(result.data.elapsed_ms / 1000).toFixed(1)} s` : ''}
+        {typeof result.data?.elapsed_ms === 'number' ? ` · ${formatDuration(result.data.elapsed_ms)}` : ''}
       </p>
       {rows.length ? <ul className='flex flex-col gap-3' aria-label={`${metric.name} by ${dimension || 'total'}`}>
         {rows.map((row) => <li key={row.label} className='flex flex-col gap-1'>

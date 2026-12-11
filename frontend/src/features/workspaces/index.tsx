@@ -3500,10 +3500,17 @@ export function WorkspacesPage() {
                         ) : null;
                       })()}
                       <DropdownMenuSeparator />
+                      {/* The panel header draws only collapse (02h); hiding the
+                          whole panel lives here, beside showing it again. */}
                       {historyClosed ? (
                         <DropdownMenuItem onSelect={() => setHistoryClosed(false)}>
                           <History className="size-3.5" />
                           Show query history
+                        </DropdownMenuItem>
+                      ) : !medium && !compactPanel ? (
+                        <DropdownMenuItem onSelect={() => setHistoryClosed(true)}>
+                          <History className="size-3.5" />
+                          Hide query history
                         </DropdownMenuItem>
                       ) : null}
                       <DropdownMenuItem onSelect={() => setEditorSettingsOpen(true)}>
@@ -4134,17 +4141,6 @@ export function WorkspacesPage() {
       >
         {historyCollapsed ? <Plus /> : <Minus />}
       </Button>
-      {canCloseHistory ? (
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          className="-ml-[14px] self-center"
-          aria-label="Close query history"
-          onClick={() => setHistoryClosed(true)}
-        >
-          <X />
-        </Button>
-      ) : null}
     </div>
     {historyCollapsed ? null : (
       <div className="max-h-[84px] overflow-y-auto">
@@ -4367,7 +4363,7 @@ export function WorkspacesPage() {
                 )}
               </div>
                   {compactPanel ? null : (
-                  <div className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
+                  <div className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-(--radius-nav) border border-shell bg-surface ps-2 pe-[5px] focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
                     <Search
                       aria-hidden
                       className="size-[13px] shrink-0 text-muted-foreground"
