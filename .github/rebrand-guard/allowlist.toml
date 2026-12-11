@@ -123,11 +123,6 @@ reason = "The engine catalog stack's Compose project; its volume names derive fr
 removed_in = "W5"
 
 [[tokens]]
-pattern = 'github\.com/dwickyfp/nova\b'
-reason = "Repository URL; GitHub redirects after the rename (K1)."
-removed_in = "R9"
-
-[[tokens]]
 pattern = '(?i)\bsupernova\w*'
 reason = "Supernova is a benchmark schema name, not the brand."
 removed_in = "never"

@@ -3,7 +3,7 @@
 ## Schema 0045 activated and runtime verified
 
 The schema-0045 repair passed all eight jobs of
-[CI 43364121410](https://github.com/dwickyfp/nova/actions/runs/43364121410) at
+[CI 43364121410](https://github.com/dwickyfp/lakespace/actions/runs/43364121410) at
 `06b4142069f5de7375db02dd4e3a68af68134d1b`: 11,163 unit cases, 995 PG17
 cases without skips, and 217 engine cases with 24 explicit prerequisite skips.
 The later compact Notebook UI was integrated as `b380f0ef` after its separate
@@ -59,7 +59,7 @@ These local copies do not establish off-host recovery or tested restore/PITR.
 ## Active cutover
 
 Commit `fdc5895ac436c02ebbfb31255bcb440357af1220` passed all eight jobs in
-[CI 43354095782](https://github.com/dwickyfp/nova/actions/runs/43354095782):
+[CI 43354095782](https://github.com/dwickyfp/lakespace/actions/runs/43354095782):
 11,153 unit tests (64% coverage), 358 eval cases, 987 PG17 cases without skips,
 and 217 engine cases with 24 explicit skips. Static, grammar, frontend, Notebook
 and Superset image gates passed. Missing governed/fault prerequisites remain
@@ -218,7 +218,7 @@ Run 06 was interrupted during concurrent source/test activity and resource press
 zero-collected cases do not count as passes. After the owner confirmed the parallel
 work had stopped, its source was reviewed and run 07 validated the combined result.
 
-CI [43364121410](https://github.com/dwickyfp/nova/actions/runs/43364121410) passed
+CI [43364121410](https://github.com/dwickyfp/lakespace/actions/runs/43364121410) passed
 all eight jobs for `06b4142069f5de7375db02dd4e3a68af68134d1b`, covering the
 schema-0045 backend repair and earlier Notebook UI. The later UI changes have the
 separate local frontend evidence above. Schema activation is recorded at the top
@@ -260,15 +260,15 @@ retained and the other worktrees were preserved.
 Updated 2026-11-13, Asia/Jakarta. Branch `feat/production-control-plane`, based on
 `e0b5599448b26065bf84815ca07e0ead724d2d48`. The repository commit containing
 this checkpoint identifies the delivered repair source. Commit `e83aa09a`
-was pushed; [CI 43303791124](https://github.com/dwickyfp/nova/actions/runs/43303791124)
+was pushed; [CI 43303791124](https://github.com/dwickyfp/lakespace/actions/runs/43303791124)
 passed seven jobs but failed the engine job. Follow-up caller and fixture fixes
-were pushed in `6c4ae0e7`; [CI 43312594237](https://github.com/dwickyfp/nova/actions/runs/43312594237)
+were pushed in `6c4ae0e7`; [CI 43312594237](https://github.com/dwickyfp/lakespace/actions/runs/43312594237)
 passed seven jobs but failed the engine job: 203 passed, 24 skipped, 12 failed
 and two setup errors. The earlier 91 setup errors are gone. Commit `5d2091e8`
-then passed seven jobs in [CI 43319470127](https://github.com/dwickyfp/nova/actions/runs/43319470127),
+then passed seven jobs in [CI 43319470127](https://github.com/dwickyfp/lakespace/actions/runs/43319470127),
 including all 969 PG17 cases without skips. Engine integration reached 214
 passes, 24 skips, three failures and zero setup errors. Commit `ebd229bb`
-passed seven jobs in [CI 43325948539](https://github.com/dwickyfp/nova/actions/runs/43325948539),
+passed seven jobs in [CI 43325948539](https://github.com/dwickyfp/lakespace/actions/runs/43325948539),
 including 970 PG17 cases without skips. Engine integration reached 216 passes,
 24 skips, one failure and zero setup errors. The remaining Studio consolidation
 failure requires schema 0040 and recovery admission in 0041; validation is recorded below.
@@ -638,7 +638,7 @@ Schema 0042 rehearsals 13/14 both validated before this follow-up. Their receipt
 SHA-256 values are `2ddb81b135c4e9855e1c5078058fd8d1ae10061bfd914fd4e2a7d0c07cdddf53`
 and `3b3189e940a3c8cf2b3846b8899676a9faaed2d67bb81c899172b1fdda411c47`.
 Commit `0d37d227` is pushed; its CI is
-[43336883729](https://github.com/dwickyfp/nova/actions/runs/43336883729).
+[43336883729](https://github.com/dwickyfp/lakespace/actions/runs/43336883729).
 The preceding `39f5c47a` run was cancelled by supersession, not passed.
 No actual development cutover has occurred at this checkpoint.
 
@@ -676,7 +676,7 @@ Schema 0044 import rehearsals and actual cutover remain pending.
 
 ## Structured reply persistence follow-up
 
-Commit `de0750d4` was pushed. [CI 43341718113](https://github.com/dwickyfp/nova/actions/runs/43341718113)
+Commit `de0750d4` was pushed. [CI 43341718113](https://github.com/dwickyfp/lakespace/actions/runs/43341718113)
 passed seven jobs, including all 986 real-PG cases without skips in 1,657.27
 seconds, 11,143 unit cases (64% coverage), 358 eval cases and the Agent scorecard (54/54 scenarios, 189/189 checks). Frontend's 195 test files also passed. Engine integration retained
 216 passes, 24 skips and one failure, with no setup errors. Consolidation,

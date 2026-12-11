@@ -140,7 +140,7 @@
   "ci": {
     "result": "PASS",
     "commit": "a7894247db84c9a9627b5c9a390a4c6636ef0d9a",
-    "run_url": "https://github.com/dwickyfp/nova/actions/runs/43029919010",
+    "run_url": "https://github.com/dwickyfp/lakespace/actions/runs/43029919010",
     "jobs_succeeded": 8,
     "metadata_pg": {
       "passed": 59,
