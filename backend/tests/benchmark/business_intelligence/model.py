@@ -103,7 +103,7 @@ def starter_definition(*, database: str = DATABASE) -> dict:
     ]
     definition = {
         "version": "0.1.1",
-        "name": "nova_business_360",
+        "name": "lakespace_business_360",
         "description": (
             "Governed cross-domain observations. Currency is IDR; business time is Asia/Jakarta."
         ),

@@ -29,7 +29,7 @@ from tests.integration.test_lakespace_gateway_e2e import (  # noqa: F401
     gateway_audit,
     gateway_extra,
     gateway_ttl,
-    nova,
+    lakespace,
     session_key,
 )
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -86,7 +86,7 @@ def process(monkeypatch, store):  # noqa: F811
 
 
 async def test_the_app_starts_and_serves_a_query_without_starrocks(
-    store, nova, audited, no_starrocks, process  # noqa: F811
+    store, lakespace, audited, no_starrocks, process  # noqa: F811
 ) -> None:
     await store.create("alice", ["analyst"], "analyst", password=PASSWORD,
                        must_change_password=False)
@@ -109,7 +109,7 @@ async def test_the_app_starts_and_serves_a_query_without_starrocks(
 
             answered = await client.post(
                 "/api/v1/query/execute",
-                json={"sql": "SELECT name, salary FROM nova.public.emp ORDER BY name"},
+                json={"sql": "SELECT name, salary FROM lakespace.public.emp ORDER BY name"},
                 headers={"Authorization": f"Bearer {token}"},
             )
             assert answered.status_code == 200, answered.text
@@ -117,5 +117,7 @@ async def test_the_app_starts_and_serves_a_query_without_starrocks(
             assert result["success"], result
             assert result["rows"] == [["ana", None], ["bo", None]]  # eng only, salary masked
 
-    assert nova.opened and set(nova.opened) == {("alice", "analyst", 1)}  # confirmed by assertion
+    assert lakespace.opened and set(lakespace.opened) == {
+        ("alice", "analyst", 1)
+    }  # confirmed by assertion
     assert no_starrocks == []

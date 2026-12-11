@@ -13,7 +13,7 @@ from app.modules.assistant.plain_language import find_technical_leaks
         ("The AI provider endpoint is not allowed", "endpoint"),
         ("Use the API to create it", "api"),
         ("AI provider returned HTTP 503", "http"),
-        ("It is stored in NOVA_SYSTEM.CONFIG_TASK_RUNS", "system_table"),
+        ("It is stored in LAKESPACE_SYSTEM.CONFIG_TASK_RUNS", "system_table"),
         ("See CONFIG_ASSISTANT_THREADS", "system_table"),
         ("The bug is in service.py", "source_file"),
         ("Raised from app.modules.assistant.router", "module"),
@@ -35,7 +35,7 @@ def test_flags_each_kind_of_internal(text, kind):
     [
         "Net revenue is the order value after discounts, minus returns.",
         "Open Monitoring, then Queries, and choose Running now.",
-        "SELECT city, SUM(net_amount) FROM NOVA_RETAIL_FIELD.sales_orders GROUP BY city",
+        "SELECT city, SUM(net_amount) FROM LAKESPACE_RETAIL_FIELD.sales_orders GROUP BY city",
         "Pilih database dulu di pojok kanan atas, lalu jalankan lagi.",
         "Ask your administrator to check the AI service settings.",
         "The capital of Indonesia is Jakarta; rapid growth.",
@@ -62,7 +62,7 @@ from app.modules.assistant.plain_language import (  # noqa: E402
         "Set the endpoint and API key under AI Providers, then retry.",
         "The provider returned HTTP 503 from POST /api/v1/assistant/threads.",
         "I used query_execute and inspect_role_access to check it.",
-        "It lives in NOVA_SYSTEM.CONFIG_TASK_RUNS (see app.modules.tasks.service).",
+        "It lives in LAKESPACE_SYSTEM.CONFIG_TASK_RUNS (see app.modules.tasks.service).",
         "Open http://localhost:8000/docs for details.",
     ],
 )

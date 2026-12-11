@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from uuid import NAMESPACE_URL, uuid5
 
+from app.common import legacy_principals
 from app.common.identifiers import check_identifier
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
@@ -118,7 +119,7 @@ class DelegateExecutor:
             raise ValueError("worker impersonation role requires a worker account")
         if impersonation_user:
             check_identifier(impersonation_user, field="worker impersonation user")
-            if impersonation_user.lower() in {"root", "nova_admin"}:
+            if impersonation_user.lower() in legacy_principals.PRIVILEGED:
                 raise ValueError("the task worker needs a dedicated unprivileged account")
         self._credentials = credentials
         self._impersonation_user = impersonation_user

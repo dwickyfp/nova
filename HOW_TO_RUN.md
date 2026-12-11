@@ -105,7 +105,7 @@ Konsekuensinya untuk data stage yang sudah ada:
 Fixture Parquet `backend/tests/integration/fixtures/utc_flag_false_int64_ts.parquet`
 berisi kolom `id` (INT) dan `ts` (INT64 microseconds, `isAdjustedToUTC=false`)
 dengan nilai wall-clock `2024-01-02 03:04:05` dan `2024-01-02 04:05:06`. Suite
-meng-upload fixture ini sendiri ke `stages/NOVA_ANALYTICS/public/fixtures/`, jadi
+meng-upload fixture ini sendiri ke `stages/LAKESPACE_ANALYTICS/public/fixtures/`, jadi
 tidak ada langkah unggah manual. Bila fixture di-regenerate, ubah juga konstanta
 `FIXTURE_TS_ROWS` di file test agar assertion tetap cocok (lihat komentar di
 `test_engine_4_1_4_regressions.py:43-46`).
@@ -533,7 +533,7 @@ tidak dicetak:
 ```bash
 cd backend
 read -rs LAKESPACE_PASSWORD && export LAKESPACE_PASSWORD
-LAKESPACE_USER=nova_admin uv run --no-sync python scripts/notebook_live_check.py
+LAKESPACE_USER=lakespace_admin uv run --no-sync python scripts/notebook_live_check.py
 ```
 
 ---
@@ -688,7 +688,7 @@ perbarui metrik) setiap `STREAM_MAINTENANCE_INTERVAL_SECONDS` (default 300).
 Detail: `docs/sql_docs/13-lakespace-streams.md`.
 
 Amati graph dan node run lewat read API berikut serta audit LakeSpace.
-Metadata PG tidak tersedia melalui SQL pengguna; salinan `NOVA_SYSTEM`
+Metadata PG tidak tersedia melalui SQL pengguna; salinan `LAKESPACE_SYSTEM`
 sebelum cutover tidak mencerminkan aktivitas runtime baru.
 
 ### Read API orkestrasi (NOVA-54)
@@ -824,14 +824,14 @@ Buka:
 Gunakan user StarRocks:
 
 ```text
-Username: nova_admin
+Username: lakespace_admin
 Password: nova
 ```
 
 LakeSpace melakukan autentikasi langsung ke StarRocks. LakeSpace tidak memiliki tabel
 user terpisah.
 
-Password default `nova_admin` hanya untuk setup development awal dan harus
+Password default `lakespace_admin` hanya untuk setup development awal dan harus
 diganti ketika diminta.
 
 ---
@@ -917,7 +917,7 @@ Untuk deployment Compose dengan profil `app`, `docker-compose-engine.yml`
 menjalankan `lakespace-worker` bersama backend. Isi kredensial akun worker khusus
 (`WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_PASSWORD`, dan, jika Ranger
 aktif, `WORKER_IMPERSONATION_ROLE`) di `docker/.env` sebelum mengaktifkan profil
-tersebut. Jangan gunakan akun `root` atau `nova_admin`.
+tersebut. Jangan gunakan akun `root` atau `lakespace_admin`.
 
 Otomasi agen terjadwal di Studio juga berjalan di `lakespace-worker`, sebagai pemilik
 jadwal. Di LakeSpace engine, gateway memeriksa privilege `IMPERSONATE` atas

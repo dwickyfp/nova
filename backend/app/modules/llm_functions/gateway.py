@@ -101,7 +101,7 @@ async def _audit_sql_function_refusal(alias: dict[str, Any], provider_id: str) -
 
     try:
         await write_audit_log(
-            event_type="AI_FUNCTION", user_name="nova-ai", action="INVOKE",
+            event_type="AI_FUNCTION", user_name="lakespace-ai", action="INVOKE",
             object_type="AI_PROVIDER", object_name=provider_id[:128], status="REFUSED",
             error_message=f"sql_functions_disabled:{str(alias.get('alias_name', ''))[:64]}",
             decision="deny",

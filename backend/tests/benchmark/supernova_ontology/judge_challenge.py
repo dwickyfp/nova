@@ -182,7 +182,7 @@ async def session_user() -> dict:  # pragma: no cover - needs a deployment
     base = os.environ.get("LAKESPACE_BENCH_URL", "http://localhost:8000").rstrip("/")
     async with httpx.AsyncClient(base_url=f"{base}/api/v1", timeout=60) as http:
         login = await http.post("/auth/login", json={
-            "username": os.environ.get("LAKESPACE_BENCH_USER", "nova_admin"),
+            "username": os.environ.get("LAKESPACE_BENCH_USER", "lakespace_admin"),
             "password": os.environ["LAKESPACE_BENCH_PASSWORD"]})
         login.raise_for_status()
     sid = decode_token(login.json()["access_token"])["sid"]

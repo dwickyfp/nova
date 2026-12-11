@@ -14,10 +14,11 @@ import re
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
+from app.common import legacy_principals
 from app.core.config import settings
 
 _PRINCIPAL = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
-_PRIVILEGED = frozenset({"root", "nova_admin"})
+_PRIVILEGED = legacy_principals.PRIVILEGED
 
 
 class DelegationError(Exception):

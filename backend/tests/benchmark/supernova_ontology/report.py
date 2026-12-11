@@ -15,7 +15,7 @@ never printed:
     LAKESPACE_BENCH_PASSWORD=... python -m tests.benchmark.supernova_ontology.report > report.md
 
 ``LAKESPACE_BENCH_URL`` (default ``http://localhost:8000``) and ``LAKESPACE_BENCH_USER``
-(default ``nova_admin``) select the deployment and the evaluating ACCOUNTADMIN.
+(default ``lakespace_admin``) select the deployment and the evaluating ACCOUNTADMIN.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def held_out_kappa(items: Iterable[tuple[str, list[dict]]]) -> dict[str, Any]:
     pairs: dict[str, tuple[list[str], list[str]]] = {"dev": ([], []), "test": ([], [])}
     for key, reviews in items:
         model = next((r for r in reversed(reviews) if r["kind"] == "model"
-                      and not r["reviewer"].startswith("nova:")), None)
+                      and not r["reviewer"].startswith("lakespace:")), None)
         mine = next((r for r in reviews if r["reviewer"] == REVIEWER), None)
         if model and mine:
             left, right = pairs[half(key)]
@@ -193,7 +193,7 @@ def main() -> None:  # pragma: no cover - needs a running deployment
     base = os.environ.get("LAKESPACE_BENCH_URL", "http://localhost:8000").rstrip("/")
     with httpx.Client(base_url=f"{base}/api/v1", timeout=300) as http:
         login = http.post("/auth/login", json={
-            "username": os.environ.get("LAKESPACE_BENCH_USER", "nova_admin"),
+            "username": os.environ.get("LAKESPACE_BENCH_USER", "lakespace_admin"),
             "password": os.environ["LAKESPACE_BENCH_PASSWORD"]})
         login.raise_for_status()
         http.headers["Authorization"] = "Bearer " + login.json()["access_token"]

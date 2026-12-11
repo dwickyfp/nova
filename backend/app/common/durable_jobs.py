@@ -145,11 +145,11 @@ class JobRepository:
             if row is None:
                 cursor = await self._connection.execute(
                     "SELECT * FROM lakespace_meta.job_queue WHERE idempotency_key=%s "
-                    "AND owner_principal=current_setting('nova.principal') "
-                    "AND owner_role=current_setting('nova.active_role') "
-                    "AND principal_type=current_setting('nova.principal_type') "
+                    "AND owner_principal=current_setting('lakespace.principal') "
+                    "AND owner_role=current_setting('lakespace.active_role') "
+                    "AND principal_type=current_setting('lakespace.principal_type') "
                     "AND security_context_version="
-                    "current_setting('nova.security_context_version')::bigint",
+                    "current_setting('lakespace.security_context_version')::bigint",
                     (definition.idempotency_key,),
                 )
                 row = await cursor.fetchone()

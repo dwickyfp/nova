@@ -43,7 +43,7 @@ describes operation.
 Startup adds nullable hierarchy, checkpoint, lease, generation, and usage fields
 to `CONFIG_AGENT_RUNS`, and creates `CONFIG_AGENT_CAPABILITIES`,
 `CONFIG_AGENT_MESSAGES`, and `CONFIG_AGENT_SESSION_EVENTS`. The existing event
-table gains a session sequence. All state stays in `NOVA_SYSTEM`.
+table gains a session sequence. All state stays in `LAKESPACE_SYSTEM`.
 
 `/api/v1/agents/capabilities` exposes role-scoped discovery and manifest updates.
 `/__auto__/threads/{thread_id}/messages` creates a root and streams persisted

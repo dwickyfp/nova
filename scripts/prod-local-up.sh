@@ -169,7 +169,7 @@ polaris_realm() {
   name=$(state LAKESPACE_POLARIS_REALM)
   if [[ -z $name ]]; then
     if docker volume inspect "${project}_catalog_db" >/dev/null 2>&1; then
-      name=nova  # rebrand-r7c: keep, rebrand-r8d: keep
+      name=nova  # rebrand-r7c: keep, rebrand-r8d: keep, rebrand-r8: keep
     else
       name=lakespace
     fi
@@ -260,7 +260,7 @@ migrate_schema() {
   # A deployment from before the schema was named lakespace_meta is still on
   # lakespace_meta until this migration renames it, which is an upgrade too.
   local schema state version maintenance published closed=false
-  local legacy=nova_meta  # rebrand-r7a: keep, rebrand-r8d: keep
+  local legacy=nova_meta  # rebrand-r7a: keep, rebrand-r8d: keep, rebrand-r8: keep
   schema=$(admin_sql -c \
     "SELECT coalesce(to_regnamespace('lakespace_meta')::text, to_regnamespace('$legacy')::text, '')" \
     2>/dev/null) || schema=

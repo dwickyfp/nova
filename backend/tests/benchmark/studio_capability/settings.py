@@ -7,7 +7,7 @@
 ``LAKESPACE_BENCH_USER``            The person under test (default ``alice``)
 ``LAKESPACE_BENCH_PASSWORD``        Their password (required)
 ``LAKESPACE_BENCH_ROLE``            Their active role (default ``marketing``)
-``LAKESPACE_BENCH_ADMIN_USER``      Ground-truth administrator (default ``nova_admin``)
+``LAKESPACE_BENCH_ADMIN_USER``      Ground-truth administrator (default ``lakespace_admin``)
 ``LAKESPACE_BENCH_ADMIN_PASSWORD``  Its password; falls back to
                                ``LAKESPACE_ADMIN_TEST_PASSWORD`` in ``docker/.env``
 ``LAKESPACE_BENCH_AGENT``           Agent name (default ``Sales Analyst``)
@@ -72,7 +72,7 @@ def admin() -> Identity:
     ).get("LAKESPACE_ADMIN_TEST_PASSWORD")
     if not password:
         raise SystemExit("Set LAKESPACE_BENCH_ADMIN_PASSWORD (or LAKESPACE_BENCH_ENV_FILE).")
-    return Identity(os.environ.get("LAKESPACE_BENCH_ADMIN_USER", "nova_admin"), password,
+    return Identity(os.environ.get("LAKESPACE_BENCH_ADMIN_USER", "lakespace_admin"), password,
                     os.environ.get("LAKESPACE_BENCH_ADMIN_ROLE", "ACCOUNTADMIN"))
 
 

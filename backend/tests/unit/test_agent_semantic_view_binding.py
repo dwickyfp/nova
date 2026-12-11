@@ -81,7 +81,7 @@ async def test_new_agent_writes_only_canonical_view_binding(monkeypatch) -> None
 @pytest.mark.asyncio
 async def test_bound_agent_loads_only_published_authorized_view(monkeypatch, definition) -> None:
     active = {
-        "id": "view-1", "name": "nova_sales", "version": 3,
+        "id": "view-1", "name": "lakespace_sales", "version": 3,
         "definition": definition, "fingerprint": "current", "status": "ACTIVE",
     }
     get_active = AsyncMock(

@@ -168,7 +168,7 @@ def fakes(monkeypatch):
 
 @pytest.mark.requires_gateway
 @pytest.mark.parametrize("sql", [
-    "SHOW VIEWS", "show views from NOVA_SALES;", "SHOW\nVIEWS",
+    "SHOW VIEWS", "show views from LAKESPACE_SALES;", "SHOW\nVIEWS",
 ])
 async def test_show_views_returns_scoped_repair_without_engine_call(fakes, sql):
     service, audit = fakes

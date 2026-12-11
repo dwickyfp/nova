@@ -316,7 +316,7 @@ async def user_grant(args: argparse.Namespace) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=args.base_url, timeout=60) as client:
         probe = LiveCheck(client)
         try:
-            tokens["admin"] = await login(probe, "nova_admin", "LAKESPACE_ADMIN_TEST_PASSWORD")
+            tokens["admin"] = await login(probe, "lakespace_admin", "LAKESPACE_ADMIN_TEST_PASSWORD")
             tokens["alice"] = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
             tokens["bob"] = await login(probe, "bob", "LAKESPACE_QA_OUTSIDER_PASSWORD")
             admin = tokens["admin"]

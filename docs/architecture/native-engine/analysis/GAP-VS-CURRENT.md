@@ -176,7 +176,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 - **Exists:** PostgreSQL 17 `lakespace_control.lakespace_meta` as the control metadata
   owner, with actor-bound units of work, grants/RLS and CAS revisions
-  (`backend/metadata_migrations/AGENTS.md`); legacy `NOVA_SYSTEM` for domains
+  (`backend/metadata_migrations/AGENTS.md`); legacy `LAKESPACE_SYSTEM` for domains
   not yet cut over.
 - **Changes:** small. The spec's model (PG for jobs, leases, cursors, audit)
   **matches** LakeSpace's direction. New tables would go into `lakespace_meta` under the

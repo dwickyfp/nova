@@ -22,7 +22,7 @@ NAIVE_UTC = datetime(2026, 11, 13, 6, 45, 45)
 def _agent(**times: datetime) -> AgentView:
     return AgentView(
         agent_id="a1",
-        owner_name="nova_admin",
+        owner_name="lakespace_admin",
         name="QA Test Agent",
         created_at=times.get("created_at", NAIVE_UTC),
         updated_at=times.get("updated_at", NAIVE_UTC),
@@ -52,7 +52,7 @@ def test_optional_and_other_agent_views_serialize_as_utc():
 
     skill = SkillView(
         skill_id="s1",
-        owner_name="nova_admin",
+        owner_name="lakespace_admin",
         name="monthly-review",
         created_at=NAIVE_UTC,
         updated_at=NAIVE_UTC,

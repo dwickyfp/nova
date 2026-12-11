@@ -29,11 +29,19 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 
 VERSION = len(load_migrations())
-OWNERSHIP = SecurityContext("nova-object-ownership", "NOVA_WORKER", principal_type="SERVICE")
-ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
+OWNERSHIP = SecurityContext(
+    "lakespace-object-ownership", "LAKESPACE_WORKER", principal_type="SERVICE"
+)
+# The ownership service's name before migration 0132 renamed it.
+EARLIER_OWNERSHIP = SecurityContext(
+    "nova-object-ownership",  # rebrand-r8f2: keep, rebrand-r8: keep
+    "NOVA_WORKER",  # rebrand-r8f2: keep, rebrand-r8: keep
+    principal_type="SERVICE",
+)
+ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
 
 
 def person(name, role):
@@ -125,7 +133,7 @@ async def test_ownership_is_granted_once_and_audited(store):
     [event] = await store.events(table)
     assert event["action"] == "OWNERSHIP_GRANTED"
     assert (event["user_name"], event["writer_role"]) == (
-        "nova-object-ownership", "lakespace_meta_engine")
+        "lakespace-object-ownership", "lakespace_meta_engine")
     assert event["metadata_key"] == {
         "object_id": str(table), "owner_role": "builder", "source": "create",
         "previous_owner": None}
@@ -150,7 +158,7 @@ async def test_only_the_ownership_service_on_the_engine_login_may_act(store):
     table = uuid4()
     others = [
         person("alice", "ACCOUNTADMIN"),
-        SecurityContext("nova-sign-in", "NOVA_WORKER", principal_type="SERVICE"),
+        SecurityContext("lakespace-sign-in", "LAKESPACE_WORKER", principal_type="SERVICE"),
     ]
     for actor in others:
         with pytest.raises(MetadataPermissionDenied):
@@ -271,7 +279,9 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await environment.admin.execute(
         "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
     # Before 0080 the gateway acts on the maintenance login.
-    async with environment.actor_transaction("lakespace_meta_maintenance", OWNERSHIP) as connection:
+    async with environment.actor_transaction(
+        "lakespace_meta_maintenance", EARLIER_OWNERSHIP,
+    ) as connection:
         await connection.execute(
             "SELECT lakespace_meta.grant_ownership_if_unowned(%s,'builder','create')", (uuid4(),))
 

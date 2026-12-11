@@ -258,10 +258,10 @@ class ScriptedExecutor:
 
 def test_manifest_records_engine_dataset_and_controls() -> None:
     executor = ScriptedExecutor({"SHOW VARIABLES": "false",
-                                 "SELECT current_version()": "4.1.4-nova"})
+                                 "SELECT current_version()": "4.1.4-lakespace"})
     environment = asyncio.run(run_baseline.manifest(
         executor, database="LAB", active_role="ANALYST", path="HTTP"))
-    assert environment["engine"]["version"] == "4.1.4-nova"
+    assert environment["engine"]["version"] == "4.1.4-lakespace"
     assert environment["dataset"]["row_counts"]["lineitem"] == 7
     assert environment["controls"]["result_cache"].startswith("disabled")
     assert environment["signoff"] == "not signed off"
@@ -380,7 +380,7 @@ async def test_engine_port_executor_runs_as_the_caller_with_one_role():
     session = _FakeSession(result)
     engine = _FakeEngine(session)
     executor = EnginePortExecutor(
-        engine, username="steward", password="pw", role="analyst", database="NOVA_TPCH_LAB",
+        engine, username="steward", password="pw", role="analyst", database="LAKESPACE_TPCH_LAB",
         max_rows=10,
     )
     execution = await executor.run("SELECT 1 AS n")
@@ -388,7 +388,7 @@ async def test_engine_port_executor_runs_as_the_caller_with_one_role():
     assert execution.engine_ms == 4.5
     assert engine.logins == [("steward", "pw")]
     assert session.calls == [("SELECT 1 AS n", {
-        "role": "analyst", "database": "NOVA_TPCH_LAB", "max_rows": 10})]
+        "role": "analyst", "database": "LAKESPACE_TPCH_LAB", "max_rows": 10})]
     assert "pw" not in repr(executor)
 
 

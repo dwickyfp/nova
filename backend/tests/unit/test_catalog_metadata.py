@@ -1,6 +1,6 @@
 """LakeSpace Catalog phase 3: securable ids, business metadata, search, lineage, links.
 
-``NOVA_SYSTEM`` and the engine are faked: repositories are in memory, and the
+``LAKESPACE_SYSTEM`` and the engine are faked: repositories are in memory, and the
 caller's engine view is a fixed map of catalogs, databases, and relations.
 """
 
@@ -37,7 +37,7 @@ T0 = datetime(2026, 11, 5, 10, 0, 0)
 T1 = datetime(2026, 11, 5, 11, 0, 0)
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "encrypted_password": "enc",
     "session_id": "s1",
     "active_role": "ACCOUNTADMIN",

@@ -29,7 +29,7 @@ def test_function_sql_validates_identifiers() -> None:
     tool = {
         "name": "DISCOUNT",
         "kind": "function",
-        "database_name": "NOVA_DEMO",
+        "database_name": "LAKESPACE_DEMO",
         "function_name": "get_discount",
         "definition": {"args": ["pct"]},
     }
@@ -37,7 +37,7 @@ def test_function_sql_validates_identifiers() -> None:
     sql = runner._function_sql(
         ToolInvocation("1", "custom_DISCOUNT", {"pct": 10})
     )
-    assert sql == "SELECT `NOVA_DEMO`.`get_discount`(10)"
+    assert sql == "SELECT `LAKESPACE_DEMO`.`get_discount`(10)"
 
 
 def test_function_sql_rejects_unsafe_name() -> None:

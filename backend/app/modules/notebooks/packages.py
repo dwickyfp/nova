@@ -1,7 +1,7 @@
 """Notebook packages and files.
 
 Packages: a notebook keeps a manifest of requested packages (in
-``NOVA_SYSTEM``), not an installed filesystem. Only packages on the deployment's
+``LAKESPACE_SYSTEM``), not an installed filesystem. Only packages on the deployment's
 allowlist (``NOTEBOOK_PACKAGE_ALLOWLIST``) can be requested; they install into
 the kernel's own interpreter, with the package index reachable only while the
 install runs, and the manifest changes only after pip succeeded and the

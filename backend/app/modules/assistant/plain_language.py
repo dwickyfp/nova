@@ -120,7 +120,7 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("endpoint", re.compile(r"\bend[- ]?points?\b", re.I)),
     ("api", re.compile(r"\bAPIs?\b")),
     ("http", re.compile(r"\bHTTP(?:S)?\s*(?:status\s*)?\d{3}\b|\bstatus code\b", re.I)),
-    ("system_table", re.compile(r"\bNOVA_SYSTEM\.\w+|\bCONFIG_[A-Z][A-Z_]{3,}\b")),
+    ("system_table", re.compile(r"\bLAKESPACE_SYSTEM\.\w+|\bCONFIG_[A-Z][A-Z_]{3,}\b")),
     ("source_file", re.compile(r"\b[\w/]+\.(?:py|tsx?|cjs)\b")),
     ("module", re.compile(r"\bapp\.(?:modules|core|common)\.\w+")),
     (
@@ -247,14 +247,15 @@ _REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bend[- ]?points?\b", re.I), "service address"),
     (re.compile(r"\bAPIs?\b"), "service"),
     (re.compile(r"\bHTTP(?:S)?\s*(?:status\s*)?\d{3}\b|\bstatus code\b", re.I), "an error"),
-    (re.compile(r"\bNOVA_SYSTEM\.\w+|\bCONFIG_[A-Z][A-Z_]{3,}\b"), "LakeSpace's internal records"),
+    (
+        re.compile(r"\bLAKESPACE_SYSTEM\.\w+|\bCONFIG_[A-Z][A-Z_]{3,}\b"),
+        "LakeSpace's internal records",
+    ),
     (re.compile(r"\bapp\.(?:modules|core|common)(?:\.\w+)+"), "LakeSpace"),
     (re.compile(r"\b[\w/]+\.(?:py|tsx?|cjs)\b"), "LakeSpace"),
     (
         re.compile(
-            r"`?(?<![\w.])("
-            + "|".join(sorted(_TOOL_WORDS, key=len, reverse=True))
-            + r")(?![\w])`?"
+            r"`?(?<![\w.])(" + "|".join(sorted(_TOOL_WORDS, key=len, reverse=True)) + r")(?![\w])`?"
         ),
         "",
     ),
@@ -290,7 +291,7 @@ def _plain_prose(text: str) -> str:
 #: held until the next chunk shows whether the term continues.
 _STARTERS = frozenset(
     {"http", "https", "status", "end", "api", "traceback", "file", "get", "post", "put",
-     "patch", "delete", "nova_system", "localhost"}
+     "patch", "delete", "lakespace_system", "localhost"}
 )
 _VOCABULARY = tuple(sorted({*_STARTERS, "endpoint", "endpoints", *TOOL_NAMES}))
 

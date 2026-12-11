@@ -47,7 +47,7 @@ SELECT * FROM @silver.stage1.folder.file.parquet
 Load into a table:
 
 ```sql
-INSERT INTO NOVA_DEMO.orders SELECT * FROM @stage1.orders.csv;
+INSERT INTO LAKESPACE_DEMO.orders SELECT * FROM @stage1.orders.csv;
 ```
 
 Inspect source and target columns before using SELECT * for loading.

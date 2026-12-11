@@ -37,9 +37,9 @@ def test_identifiers_are_quoted_or_refused_never_escaped():
     for bad in ("a`b", "x; DROP TABLE t", "", "1abc"):
         with pytest.raises(ValueError):
             quote(bad)
-    sql = table_profile_sql("NOVA_RETAIL_FIELD", "sales_orders", ["outlet_id", "quantity"])
+    sql = table_profile_sql("LAKESPACE_RETAIL_FIELD", "sales_orders", ["outlet_id", "quantity"])
     assert sql.startswith("SELECT COUNT(*) AS n, approx_count_distinct(`outlet_id`) AS d0")
-    assert "FROM `NOVA_RETAIL_FIELD`.`sales_orders`" in sql
+    assert "FROM `LAKESPACE_RETAIL_FIELD`.`sales_orders`" in sql
     assert re.search(
         r"ORDER BY h LIMIT 256$", sketch_sql(ColumnProfile("db", "t", "c", "varchar", 1, 1, 1))
     )
@@ -232,7 +232,7 @@ class FakeFamilies:
         return [item for item in self.families if item["id"] > after][:limit]
 
 
-def family(identifier, sql, principal="nova_admin", role="ACCOUNTADMIN"):
+def family(identifier, sql, principal="lakespace_admin", role="ACCOUNTADMIN"):
     return {
         "id": identifier,
         "canonical": sql,
@@ -482,13 +482,13 @@ def test_declared_joins_come_from_the_views_many_to_one_relationships():
     from tests.benchmark.retail_field.views import VIEWS
 
     models = {
-        name: {"definition": definition, "database_name": "NOVA_RETAIL_FIELD"}
+        name: {"definition": definition, "database_name": "LAKESPACE_RETAIL_FIELD"}
         for name, definition in VIEWS.items()
     }
     found = declared_joins(models)
     assert (
-        "NOVA_RETAIL_FIELD.sales_orders.outlet_id",
-        "NOVA_RETAIL_FIELD.outlets.outlet_id",
+        "LAKESPACE_RETAIL_FIELD.sales_orders.outlet_id",
+        "LAKESPACE_RETAIL_FIELD.outlets.outlet_id",
     ) in found
     # Every pair points from the many side at a column of another table.
     assert all(source.split(".")[1] != target.split(".")[1] for source, target in found)

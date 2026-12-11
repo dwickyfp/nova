@@ -14,9 +14,9 @@ LakeSpace registers seven SQL UDFs in StarRocks:
 
 Each one is a thin wrapper around the engine's built-in `ai_query()`. LakeSpace's job is to:
 
-1. Store provider connections (endpoint + API key) in `NOVA_SYSTEM.CONFIG_AI_PROVIDERS`.
-2. Store model definitions in `NOVA_SYSTEM.CONFIG_AI_MODELS`.
-3. Map a function type to a provider + model via `NOVA_SYSTEM.CONFIG_MODEL_ALIASES` (the "alias").
+1. Store provider connections (endpoint + API key) in `LAKESPACE_SYSTEM.CONFIG_AI_PROVIDERS`.
+2. Store model definitions in `LAKESPACE_SYSTEM.CONFIG_AI_MODELS`.
+3. Map a function type to a provider + model via `LAKESPACE_SYSTEM.CONFIG_MODEL_ALIASES` (the "alias").
 4. Generate the UDF body with the resolved provider config baked in, and execute `CREATE GLOBAL FUNCTION`.
 5. Grant `USAGE` on every signature to the standard roles so the functions behave like native built-ins.
 
@@ -47,7 +47,7 @@ Returns a JSON object with `sentiment` (`positive|negative|neutral|mixed`) and `
 ```sql
 SELECT customer_id,
        AI_SENTIMENT('The delivery was fast and the box was intact') AS sentiment
-FROM NOVA_DEMO.customers LIMIT 5;
+FROM LAKESPACE_DEMO.customers LIMIT 5;
 ```
 
 Prompt: `Analyze the sentiment of the following text. Reply with JSON: {"sentiment": "positive|negative|neutral|mixed", "confidence": 0.0-1.0}\n\nText: `.
@@ -59,7 +59,7 @@ Zero-shot classification into one of the supplied categories; replies with only 
 ```sql
 SELECT product_name,
        AI_CLASSIFY(product_name, 'Electronics,Audio,Accessories,Storage') AS category
-FROM NOVA_CATALOG.products LIMIT 10;
+FROM LAKESPACE_CATALOG.products LIMIT 10;
 ```
 
 Prompt: `Classify the following text into ONE of these categories: [<categories>]. Reply with ONLY the category name, nothing else.\n\nText: `.
@@ -182,7 +182,7 @@ So a call still succeeds architecturally and returns an explanatory string.
 The functions are SQL UDFs, so they execute inside StarRocks. `ai_query()` is the engine's built-in LLM call. LakeSpace does not implement an HTTP call path for these; it configures the engine's function. This means:
 
 - Network access to the provider must be reachable **from the StarRocks BE**, not just from the LakeSpace backend.
-- The provider key travels to the engine inside the UDF definition. It is not stored in `NOVA_SYSTEM` in plaintext (it is encrypted) and is not returned by the API, but it *is* present in the engine's function catalog.
+- The provider key travels to the engine inside the UDF definition. It is not stored in `LAKESPACE_SYSTEM` in plaintext (it is encrypted) and is not returned by the API, but it *is* present in the engine's function catalog.
 
 ---
 

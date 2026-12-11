@@ -76,7 +76,7 @@ async def test_latest_month_does_not_bypass_clarification_rule():
 
 @pytest.mark.requires_gateway
 def test_sales_ossie_latest_month_compiles_with_filtered_metric():
-    source = Path(__file__).parents[3] / "workspace/sales_agent/nova_sales_360.ossie.yaml"
+    source = Path(__file__).parents[3] / "workspace/sales_agent/lakespace_sales_360.ossie.yaml"
     parsed = parse_ossie(source.read_text())
     assert parsed.valid, parsed.errors
     model = SemanticModelIR.from_ossie(parsed.as_dict())

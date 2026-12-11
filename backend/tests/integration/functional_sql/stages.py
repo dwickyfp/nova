@@ -30,7 +30,7 @@ class StageFixtures:
             write(table, buffer)
             payloads["values." + extension] = buffer.getvalue()
         for index in range(2):
-            name = "nova_sql_files_" + uuid4().hex[:12]
+            name = "lakespace_sql_files_" + uuid4().hex[:12]
             stage = await self.api.request(
                 "POST",
                 "/api/v1/stages",

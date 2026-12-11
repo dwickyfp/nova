@@ -87,7 +87,7 @@ class TestGuardRejectionIsAudited:
                 sql=sql,
                 username="analyst",
                 encrypted_password="enc",
-                database="NOVA_DEMO",
+                database="LAKESPACE_DEMO",
             )
 
         assert sink.statuses == ["ERROR"]
@@ -95,7 +95,7 @@ class TestGuardRejectionIsAudited:
         assert entry["sql_text"] == sql
         assert entry["error_message"] == expected_reason
         assert entry["user_name"] == "analyst"
-        assert entry["database_name"] == "NOVA_DEMO"
+        assert entry["database_name"] == "LAKESPACE_DEMO"
         assert repo.calls == [], "a refused statement must not reach the engine"
 
     async def test_refused_statement_does_not_claim_a_rewrite(self, wired):
@@ -120,7 +120,7 @@ class TestGuardRejectionIsAudited:
 
         with pytest.raises(ForbiddenSQLError):
             await service.execute(role="analyst",
-                sql="DROP TABLE NOVA_DEMO.customers",
+                sql="DROP TABLE LAKESPACE_DEMO.customers",
                 username="analyst",
                 encrypted_password="enc",
             )

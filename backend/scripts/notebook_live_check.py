@@ -2,7 +2,7 @@
 
 Run against a local dev stack (backend on :8000, worker and OpenSandbox up)::
 
-    LAKESPACE_USER=nova_admin LAKESPACE_PASSWORD=... \
+    LAKESPACE_USER=lakespace_admin LAKESPACE_PASSWORD=... \
         uv run --no-sync python scripts/notebook_live_check.py
 
 It creates a notebook in the user's Workspace, starts its runtime, runs SQL and
@@ -39,7 +39,10 @@ async def login(client: httpx.AsyncClient) -> None:
     password = os.environ["LAKESPACE_PASSWORD"].strip().strip("'\"")
     response = await client.post(
         f"{BASE}/auth/login",
-        json={"username": os.environ.get("LAKESPACE_USER", "nova_admin"), "password": password},
+        json={
+            "username": os.environ.get("LAKESPACE_USER", "lakespace_admin"),
+            "password": password,
+        },
     )
     response.raise_for_status()
     body = response.json()

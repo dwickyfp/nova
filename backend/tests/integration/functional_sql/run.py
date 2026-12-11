@@ -205,7 +205,7 @@ async def run(args) -> int:
         return await recover(Path(args.cleanup_fixtures), target)
     outcomes: list[Outcome] = []
     document: dict = {}
-    database = "nova_sql_test_" + uuid4().hex[:12]
+    database = "lakespace_sql_test_" + uuid4().hex[:12]
     api = ApiClient(target)
     created = False
     metadata = {
@@ -627,7 +627,7 @@ def argument_parser() -> argparse.ArgumentParser:
         "--port", type=int,
         default=int(os.getenv("LAKESPACE_SQL_TEST_PORT", str(settings.PROXY_PORT))),
     )
-    parser.add_argument("--user", default=os.getenv("LAKESPACE_SQL_TEST_USER", "nova_admin"))
+    parser.add_argument("--user", default=os.getenv("LAKESPACE_SQL_TEST_USER", "lakespace_admin"))
     parser.add_argument("--role", default=os.getenv("LAKESPACE_SQL_TEST_ROLE", "ACCOUNTADMIN"))
     parser.add_argument(
         "--api-url", default=os.getenv("LAKESPACE_SQL_TEST_API_URL", "http://127.0.0.1:8000")

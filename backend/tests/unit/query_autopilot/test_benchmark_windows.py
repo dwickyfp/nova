@@ -102,7 +102,7 @@ def retained_fixture():
         durable_execution_ids=[str(i) for i in range(120)],
     )
     for index, observation in enumerate(value["phases"]["uncontended"]["observations"]):
-        observation["nova_execution_id"] = str(index)
+        observation["lakespace_execution_id"] = str(index)
     return value
 
 

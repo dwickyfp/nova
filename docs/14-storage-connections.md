@@ -11,7 +11,7 @@ Storage Connections define how LakeSpace talks to object storage (S3, MinIO, Azu
 
 ```
 lakespace.yaml                → storage credentials + connection details (static)
-NOVA_SYSTEM.CONFIG       → stage definitions (dynamic, user-created)
+LAKESPACE_SYSTEM.CONFIG       → stage definitions (dynamic, user-created)
 UI                       → read-only view of connections (no edit)
 ```
 
@@ -27,8 +27,8 @@ UI                       → read-only view of connections (no edit)
 | Access key | `lakespace.yaml` + `.env`, or external secret store | ❌ |
 | Secret key | `lakespace.yaml` + `.env`, or external secret store | ❌ |
 | Secret reference | `lakespace.yaml` (`secret_ref`) — the reference only | ❌ |
-| Stage name | `NOVA_SYSTEM.CONFIG_STAGES` | ✅ |
-| Stage prefix | `NOVA_SYSTEM.CONFIG_STAGES` | ✅ |
+| Stage name | `LAKESPACE_SYSTEM.CONFIG_STAGES` | ✅ |
+| Stage prefix | `LAKESPACE_SYSTEM.CONFIG_STAGES` | ✅ |
 
 ---
 
@@ -69,7 +69,7 @@ storage:
 Rules:
 
 - **Reference-only.** `secret_ref` is the durable artefact. No secret value is
-  written to `lakespace.yaml`, `NOVA_SYSTEM`, an audit row, a response, or a log.
+  written to `lakespace.yaml`, `LAKESPACE_SYSTEM`, an audit row, a response, or a log.
 - **Fail-closed, on every path.** If the provider errors, times out, or
   returns an unparseable payload, resolution raises and the operation fails with
   a redacted error. LakeSpace **never** falls back to the inline `lakespace.yaml`

@@ -3,7 +3,7 @@
 The bug: ``POST /api/v1/workspaces/files`` returned ``500
 {"detail":"Internal server error"}`` whenever object storage was unavailable or
 misconfigured, and ``GET /api/v1/workspaces/tree`` did the same when
-``NOVA_SYSTEM`` had not been initialised. Two independent defects produced it:
+``LAKESPACE_SYSTEM`` had not been initialised. Two independent defects produced it:
 
 * ``WorkspaceService._put_object`` caught only ``ClientError``. The failure
   mode that actually breaks a deployment — the MinIO endpoint being down —
@@ -14,7 +14,7 @@ misconfigured, and ``GET /api/v1/workspaces/tree`` did the same when
   echoes the endpoint URL and the access key id (AGENTS.md §2 forbids both in
   responses).
 
-The repository now translates a missing ``NOVA_SYSTEM`` table into a typed 503,
+The repository now translates a missing ``LAKESPACE_SYSTEM`` table into a typed 503,
 and the service classifies botocore failures into 503/502/404 with a
 LakeSpace-authored, credential-free message.
 
@@ -40,9 +40,9 @@ from app.core.metadata_db import MetadataSchemaMismatch, MetadataUnavailable
 from app.modules.workspaces.metadata_service import WorkspaceMetadataService, WorkspaceObjectStore
 from app.modules.workspaces.service import WorkspaceService
 
-ACCESS_KEY = "AKIA_NOVA137_TESTVALUE_123"
-SECRET_KEY = "SECRET_NOVA137_TESTVALUE_456"
-ENDPOINT = "http://minio-nova137.invalid:9000"
+ACCESS_KEY = "AKIA_LAKESPACE137_TESTVALUE_123"
+SECRET_KEY = "SECRET_LAKESPACE137_TESTVALUE_456"
+ENDPOINT = "http://minio-lakespace137.invalid:9000"
 
 FILES_ENDPOINT = "/api/v1/workspaces/files"
 TREE_ENDPOINT = "/api/v1/workspaces/tree"
@@ -101,7 +101,7 @@ def workspace_client(monkeypatch):
     async def fake_current_user():
         return {
             "username": "analyst",
-            "session_id": "sess-nova137",
+            "session_id": "sess-lakespace137",
             "roles": ["ANALYST"],
             "active_role": "ANALYST",
             "encrypted_password": "enc",
@@ -152,7 +152,7 @@ class TestStorageUnreachableIsClassified:
         assert ACCESS_KEY not in body
         assert SECRET_KEY not in body
         assert ENDPOINT not in body
-        assert "minio-nova137.invalid" not in body
+        assert "minio-lakespace137.invalid" not in body
 
 
 class TestBucketMissingIsClassified:
@@ -236,7 +236,7 @@ class TestCrudMethodsNeverReturnBare500:
 
         monkeypatch.setattr(workspace_router.space_service, "for_entry", own_workspace)
 
-        # Read/update first resolve the entry from NOVA_SYSTEM; supply one so the
+        # Read/update first resolve the entry from LAKESPACE_SYSTEM; supply one so the
         # code reaches the storage call instead of short-circuiting on 404.
         async def fake_get_entry(_username, _entry_id):
             return {

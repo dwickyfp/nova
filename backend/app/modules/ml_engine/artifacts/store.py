@@ -12,6 +12,7 @@ from botocore.client import Config as BotoConfig
 from botocore.exceptions import ClientError
 
 from app.core.config import get_storage_connection, settings
+from app.modules.ml_engine.artifacts import legacy_artifacts
 from app.modules.query.dialect.injector import resolve_storage_credentials
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,7 @@ class ArtifactStore(Protocol):
 class ObjectArtifactStore:
     """Store artifacts in LakeSpace's configured storage without exposing provider details."""
 
-    scheme = "nova-artifact"
+    scheme = legacy_artifacts.SCHEME
 
     def __init__(self, connection_name: str | None = None) -> None:
         self.connection_name = connection_name or settings.ML_ARTIFACT_STORAGE_CONNECTION
@@ -169,10 +170,10 @@ class ObjectArtifactStore:
 
     @classmethod
     def _parse(cls, uri: str) -> tuple[str, str]:
-        prefix = f"{cls.scheme}://"
-        if not uri.startswith(prefix):
+        location = legacy_artifacts.location(uri)
+        if location is None:
             raise ValueError("Unsupported model artifact URI")
-        connection, separator, key = uri[len(prefix) :].partition("/")
+        connection, separator, key = location.partition("/")
         if not separator or not connection or not key or ".." in key.split("/"):
             raise ValueError("Invalid model artifact URI")
         return connection, key

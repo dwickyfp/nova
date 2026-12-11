@@ -15,7 +15,7 @@ from app.modules.viz.service import (
 from app.modules.viz.spec import DashboardSpec
 
 OWNER = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "encrypted_password": "ciphertext",
     "session_id": "session-1",
     "roles": ["analyst"],

@@ -10,12 +10,12 @@ from app.modules.agents import studio_router
 
 NOW = datetime.now(UTC)
 SERVER = {
-    "server_id": "server-1", "owner_name": "__nova__", "name": "Synthetic fixture",
+    "server_id": "server-1", "owner_name": "__lakespace__", "name": "Synthetic fixture",
     "description": "Arithmetic only", "transport": "http", "is_active": True,
     "endpoint": "https://fixture.example/mcp", "created_at": NOW, "updated_at": NOW,
 }
 TOOL = {
-    "tool_id": "tool-1", "owner_name": "__nova__", "name": "fixture_total",
+    "tool_id": "tool-1", "owner_name": "__lakespace__", "name": "fixture_total",
     "source": "mcp:server-1", "is_enabled": True, "created_at": NOW, "updated_at": NOW,
 }
 MUTATIONS = [
@@ -47,7 +47,7 @@ def test_platform_mutations_require_active_accountadmin(monkeypatch, operation, 
     mutation = AsyncMock(return_value=result)
     monkeypatch.setattr(repository, "get_mcp_server", AsyncMock(return_value=SERVER))
     monkeypatch.setattr(repository, "get_tool", AsyncMock(
-        side_effect=lambda _, owner_name: TOOL if owner_name == "__nova__" else None,
+        side_effect=lambda _, owner_name: TOOL if owner_name == "__lakespace__" else None,
     ))
     monkeypatch.setattr(repository, "list_tools", AsyncMock(return_value=[]))
     monkeypatch.setattr(repository, operation_name, mutation)
@@ -59,7 +59,7 @@ def test_platform_mutations_require_active_accountadmin(monkeypatch, operation, 
     if active_role == "ACCOUNTADMIN":
         assert response.status_code == expected_status, response.text
         mutation.assert_awaited_once()
-        assert mutation.await_args.kwargs["owner_name"] == "__nova__"
+        assert mutation.await_args.kwargs["owner_name"] == "__lakespace__"
     else:
         assert response.status_code == 403
         mutation.assert_not_awaited()
@@ -94,7 +94,8 @@ def test_discovered_platform_tools_are_selectable_without_admin(monkeypatch):
     assert response.status_code == 200
     assert {t["tool_id"] for t in response.json()["tools"]} == {"personal", "tool-1"}
     assert response.json()["count"] == 2
-    assert {call.kwargs["owner_name"] for call in listing.await_args_list} == {"alice", "__nova__"}
+    owners = {call.kwargs["owner_name"] for call in listing.await_args_list}
+    assert owners == {"alice", "__lakespace__"}
 
 
 def test_personal_tool_toggle_does_not_need_platform_admin(monkeypatch):
@@ -112,7 +113,7 @@ def test_personal_tool_toggle_does_not_need_platform_admin(monkeypatch):
 
 def test_foreign_or_internal_non_mcp_tool_cannot_be_mutated(monkeypatch):
     async def lookup(_, *, owner_name):
-        return {**TOOL, "source": "internal"} if owner_name == "__nova__" else None
+        return {**TOOL, "source": "internal"} if owner_name == "__lakespace__" else None
 
     monkeypatch.setattr(studio_router.agent_repository, "get_tool", lookup)
     mutation = AsyncMock()
@@ -126,6 +127,6 @@ def test_platform_owner_name_cannot_bypass_active_role(monkeypatch):
     monkeypatch.setattr(studio_router.agent_repository, "get_tool", AsyncMock(return_value=TOOL))
     mutation = AsyncMock()
     monkeypatch.setattr(studio_router.agent_repository, "set_tool_enabled", mutation)
-    with client_for("ANALYST", username="__nova__") as client:
+    with client_for("ANALYST", username="__lakespace__") as client:
         assert client.patch("/tools/tool-1", json={"is_enabled": False}).status_code == 403
     mutation.assert_not_awaited()

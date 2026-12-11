@@ -31,7 +31,7 @@ def settings_reader() -> SecurityContext:
     default model and lets the web login read the setup marker; this context
     grants nothing else and can write nothing.
     """
-    return service_actor("nova_settings_reader", "PUBLIC")
+    return service_actor("lakespace_settings_reader", "PUBLIC")
 
 
 async def read_preferences(

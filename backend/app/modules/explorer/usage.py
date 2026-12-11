@@ -91,9 +91,10 @@ def names_relation(
     return bool(bare.search(sql))
 
 
-#: ``nova_*`` covers the service principals created before the rename.  rebrand-r8b: keep
+#: The last prefix covers the service principals created before the rename.
 _SERVICE_USER = re.compile(
-    r"(^svc[._-]|[._-]svc$|^lakespace_|^nova_)", re.IGNORECASE  # rebrand-r8b: keep
+    r"(^svc[._-]|[._-]svc$|^lakespace_|^nova_)",  # rebrand-r8b: keep, rebrand-r8: keep
+    re.IGNORECASE,
 )
 
 

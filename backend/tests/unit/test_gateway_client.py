@@ -102,7 +102,7 @@ class FakeGateway(flight.FlightServerBase):
     def __init__(self) -> None:
         # A Unix socket of its own instead of a loopback TCP port, so no other
         # server or process in the run can ever be on this test's address.
-        self._directory = tempfile.mkdtemp(prefix="nova-flight-")
+        self._directory = tempfile.mkdtemp(prefix="lakespace-flight-")
         self.uri = "grpc+unix://" + os.path.join(self._directory, "gateway.sock")
         self.sessions: set[str] = set()
         # Session numbers; concurrent handshakes each take their own.

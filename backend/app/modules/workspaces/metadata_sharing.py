@@ -73,13 +73,13 @@ class WorkspaceMetadataScope:
     @staticmethod
     async def _assert_actor(connection, actor: SecurityContext, roles: str) -> None:
         cursor = await connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.principal_type',true)=%s "
-            "AND current_setting('nova.session_id',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user "
-            "AND coalesce(current_setting('nova.workspace_roles',true),'')=%s AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.principal_type',true)=%s "
+            "AND current_setting('lakespace.session_id',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user "
+            "AND coalesce(current_setting('lakespace.workspace_roles',true),'')=%s AS valid",
             (actor.principal, actor.active_role, str(actor.security_context_version),
              actor.principal_type, actor.session_id or "", roles),
         )
@@ -101,12 +101,12 @@ class WorkspaceMetadataScope:
         repository = cls(connection, actor, roles)
         async with connection.transaction():
             await connection.execute(
-                "SELECT set_config('nova.workspace_roles',%s,true)", (repository._roles,),
+                "SELECT set_config('lakespace.workspace_roles',%s,true)", (repository._roles,),
             )
             repository._active = True
             try:
                 yield repository
-                await connection.execute("SELECT set_config('nova.workspace_roles','',true)")
+                await connection.execute("SELECT set_config('lakespace.workspace_roles','',true)")
             finally:
                 repository._active = False
 

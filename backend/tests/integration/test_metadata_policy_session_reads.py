@@ -69,7 +69,7 @@ async def test_a_person_reads_the_roles_their_session_reaches(store):  # noqa: F
 
 async def test_a_service_principal_is_refused(store):  # noqa: F811
     await _graph(store)
-    service = SecurityContext("nova-worker", "analyst", principal_type="SERVICE")
+    service = SecurityContext("lakespace-worker", "analyst", principal_type="SERVICE")
     with pytest.raises(MetadataPermissionDenied):
         await session_roles(store, service)
 

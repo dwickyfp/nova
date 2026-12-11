@@ -93,7 +93,7 @@
         "news_bandung",
         "news_manager",
         "news_west_java",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -108,7 +108,7 @@
       "type": "total",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -125,7 +125,7 @@
         "news_jakarta",
         "news_manager",
         "news_west_java",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -140,7 +140,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -157,7 +157,7 @@
         "news_bandung",
         "news_manager",
         "news_west_java",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -172,7 +172,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -187,7 +187,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -202,7 +202,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -217,7 +217,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -232,7 +232,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -263,7 +263,7 @@
       "visible_to": [
         "news_manager",
         "news_online",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -278,7 +278,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -293,7 +293,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -308,7 +308,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -323,7 +323,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -338,7 +338,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -353,7 +353,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -368,7 +368,7 @@
       "type": "national_component",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -384,7 +384,7 @@
       "visible_to": [
         "news_manager",
         "news_online",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -399,7 +399,7 @@
       "type": "slice",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     },
     {
@@ -414,7 +414,7 @@
       "type": "slice",
       "visible_to": [
         "news_manager",
-        "nova_task_service_news"
+        "lakespace_task_service_news"
       ]
     }
   ]

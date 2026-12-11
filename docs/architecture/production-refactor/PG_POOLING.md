@@ -61,7 +61,7 @@ remain separate. No application domain has switched its metadata authority.
 
 ## Login context at the transaction boundary
 
-`MetadataDatabase.transaction` now sets `nova.session_id` from the supplied
+`MetadataDatabase.transaction` now sets `lakespace.session_id` from the supplied
 `SecurityContext` inside every transaction. An absent login is explicitly set to
 an empty value, so a service or context without a login cannot inherit one from
 a reused connection. The boundary rejects non-string, blank, over-64-character

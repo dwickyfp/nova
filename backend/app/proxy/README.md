@@ -4,7 +4,7 @@ Any MySQL client — the `mysql` CLI, JDBC, a Python driver, dbt — can connect
 LakeSpace on port **4406** and use LakeSpace's `@stage` dialect transparently.
 
 ```
-mysql --host=127.0.0.1 --port=4406 --user=nova_admin --password=... --execute="SELECT * FROM @products.products_new.csv LIMIT 5"
+mysql --host=127.0.0.1 --port=4406 --user=lakespace_admin --password=... --execute="SELECT * FROM @products.products_new.csv LIMIT 5"
 ```
 
 ## How to run it

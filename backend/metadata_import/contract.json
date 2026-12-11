@@ -53,7 +53,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AI_SEARCH_EVAL_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AI_SEARCH_EVAL_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -133,7 +133,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AI_SEARCH_QUERY_LOG`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AI_SEARCH_QUERY_LOG`",
       "key_model": "DUPLICATE",
       "owner_domain": "intelligence",
       "record_id": true,
@@ -292,7 +292,7 @@
           "name": "nova_execution_id",
           "nullable": true,
           "source_type": "varchar(64)",
-          "target": "nova_execution_id"
+          "target": "lakespace_execution_id"
         },
         {
           "name": "engine_query_ids",
@@ -307,7 +307,7 @@
           "target": "execution_purpose"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AUDIT_LOG`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AUDIT_LOG`",
       "key_model": "DUPLICATE",
       "owner_domain": "audit",
       "record_id": true,
@@ -409,7 +409,7 @@
           "target": "semantic_version"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AUDIT_SEMANTIC_QUERY_USAGE`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AUDIT_SEMANTIC_QUERY_USAGE`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -465,7 +465,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AUDIT_STREAM_CLAIMS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AUDIT_STREAM_CLAIMS`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -569,7 +569,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AUDIT_STREAM_CONSUMPTIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AUDIT_STREAM_CONSUMPTIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -709,7 +709,7 @@
           "target": "dispatch_attempt"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AUDIT_STREAM_CONSUMPTION_OPERATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AUDIT_STREAM_CONSUMPTION_OPERATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -813,7 +813,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AUDIT_STREAM_NAMESPACE_OPERATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AUDIT_STREAM_NAMESPACE_OPERATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -881,7 +881,7 @@
           "target": "recorded_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`AUDIT_STREAM_SOURCE_COMMITS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`AUDIT_STREAM_SOURCE_COMMITS`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -944,7 +944,7 @@
           "target": "updated_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_ANNOTATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_ANNOTATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1060,7 +1060,7 @@
           "target": "dropped_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_CATALOGS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_CATALOGS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1128,7 +1128,7 @@
           "target": "column_comment"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_COLUMNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_COLUMNS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1208,7 +1208,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_CONNECTIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_CONNECTIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1252,7 +1252,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_CONNECTION_CREDENTIALS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_CONNECTION_CREDENTIALS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1296,7 +1296,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_CONNECTION_WRITE_CREDENTIALS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_CONNECTION_WRITE_CREDENTIALS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1364,7 +1364,7 @@
           "target": "last_query_id"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_LINEAGE`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_LINEAGE`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1456,7 +1456,7 @@
           "target": "dropped_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_OBJECTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_OBJECTS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1542,7 +1542,7 @@
           "target": "dropped_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_SECURABLES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_SECURABLES`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1598,7 +1598,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_SECURABLE_LINKS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_SECURABLE_LINKS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1660,7 +1660,7 @@
           "target": "error"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CATALOG_SYNC_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CATALOG_SYNC_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -1878,7 +1878,7 @@
           "target": "harness_policy"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2000,7 +2000,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_AUTOMATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_AUTOMATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2032,7 +2032,7 @@
           "target": "manifest"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_CAPABILITIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_CAPABILITIES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2100,7 +2100,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_HARNESS_LESSONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_HARNESS_LESSONS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2170,7 +2170,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_IMPROVEMENT_PROPOSALS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_IMPROVEMENT_PROPOSALS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2246,7 +2246,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_MEMORIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_MEMORIES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2302,7 +2302,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_MEMORY_EVIDENCE`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_MEMORY_EVIDENCE`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2365,7 +2365,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_MEMORY_REVISIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_MEMORY_REVISIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2453,7 +2453,7 @@
           "target": "delivery_mode"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_MESSAGES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_MESSAGES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2521,7 +2521,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_QUALITY_CASES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_QUALITY_CASES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2591,7 +2591,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_QUALITY_MONITORING`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_QUALITY_MONITORING`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2661,7 +2661,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_QUALITY_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_QUALITY_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2713,7 +2713,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_RELEASE_MANIFESTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_RELEASE_MANIFESTS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2775,7 +2775,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_ROLES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_ROLES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -2898,7 +2898,7 @@
           "target": "details"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_RULE_PROPOSALS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_RULE_PROPOSALS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -3050,7 +3050,7 @@
           "target": "error_class"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -3088,7 +3088,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_RUN_EVENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_RUN_EVENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -3145,7 +3145,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_SESSION_EVENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_SESSION_EVENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -3207,7 +3207,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_SKILLS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_SKILLS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -3257,7 +3257,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AGENT_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AGENT_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -3361,7 +3361,7 @@
           "target": "created_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AI_MODELS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AI_MODELS`",
       "key_model": "PRIMARY",
       "owner_domain": "ai_ml",
       "record_id": false,
@@ -3429,7 +3429,7 @@
           "target": "created_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AI_PROVIDERS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AI_PROVIDERS`",
       "key_model": "PRIMARY",
       "owner_domain": "ai_ml",
       "record_id": false,
@@ -3521,7 +3521,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AI_SEARCH_INDEXES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AI_SEARCH_INDEXES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -3577,7 +3577,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AI_SEARCH_SYNC_STATE`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AI_SEARCH_SYNC_STATE`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -3664,7 +3664,7 @@
           "target": "completed_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_AI_SEARCH_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_AI_SEARCH_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -3787,7 +3787,7 @@
           "target": "learning_state"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ASSISTANT_MESSAGES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ASSISTANT_MESSAGES`",
       "key_model": "PRIMARY",
       "owner_domain": "assistant",
       "record_id": false,
@@ -3849,7 +3849,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ASSISTANT_THREADS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ASSISTANT_THREADS`",
       "key_model": "PRIMARY",
       "owner_domain": "assistant",
       "record_id": false,
@@ -3929,7 +3929,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ASSISTANT_UI_STATE`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ASSISTANT_UI_STATE`",
       "key_model": "PRIMARY",
       "owner_domain": "assistant",
       "record_id": false,
@@ -3961,7 +3961,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_BI_AUTHOR_ROLES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_BI_AUTHOR_ROLES`",
       "key_model": "PRIMARY",
       "owner_domain": "superset",
       "record_id": false,
@@ -3999,7 +3999,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_BUSINESS_POLICIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_BUSINESS_POLICIES`",
       "key_model": "PRIMARY",
       "owner_domain": "access_control",
       "record_id": false,
@@ -4062,7 +4062,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_CONTEXT_EDGES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_CONTEXT_EDGES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -4126,7 +4126,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_CONTEXT_NODES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_CONTEXT_NODES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -4202,7 +4202,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_CUSTOM_TOOLS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_CUSTOM_TOOLS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -4252,7 +4252,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_DASHBOARDS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_DASHBOARDS`",
       "key_model": "PRIMARY",
       "owner_domain": "viz",
       "record_id": false,
@@ -4344,7 +4344,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_DASHBOARD_WIDGETS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_DASHBOARD_WIDGETS`",
       "key_model": "PRIMARY",
       "owner_domain": "viz",
       "record_id": false,
@@ -4508,7 +4508,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_DATAVIZ_PUBLICATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_DATAVIZ_PUBLICATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "superset",
       "record_id": false,
@@ -4564,7 +4564,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_DATA_SCOPE_ASSIGNMENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_DATA_SCOPE_ASSIGNMENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "access_control",
       "record_id": false,
@@ -4626,7 +4626,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_DECISION_EVENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_DECISION_EVENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -4690,7 +4690,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_DECISION_OUTCOMES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_DECISION_OUTCOMES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -4795,7 +4795,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ENTITIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ENTITIES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -4872,7 +4872,7 @@
           "target": "created_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_EXTERNAL_CATALOGS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_EXTERNAL_CATALOGS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -4934,7 +4934,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_FEATURE_GROUPS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_FEATURE_GROUPS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -4984,7 +4984,7 @@
           "target": "activated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_FEATURE_GROUP_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_FEATURE_GROUP_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5047,7 +5047,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_FEATURE_ML_LINKS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_FEATURE_ML_LINKS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5109,7 +5109,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_FEATURE_TRAINING_SETS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_FEATURE_TRAINING_SETS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5207,7 +5207,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_FEATURE_VIEWS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_FEATURE_VIEWS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5269,7 +5269,7 @@
           "target": "completed_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_FEATURE_VIEW_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_FEATURE_VIEW_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5343,7 +5343,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_ACTIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_ACTIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5407,7 +5407,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_ACTION_EVENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_ACTION_EVENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5471,7 +5471,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_COMPARISONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_COMPARISONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5535,7 +5535,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_DECISIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_DECISIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5599,7 +5599,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_EDITIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_EDITIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5663,7 +5663,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_INCIDENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_INCIDENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5727,7 +5727,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_INVESTIGATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_INVESTIGATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5791,7 +5791,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_INVESTIGATION_UPDATES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_INVESTIGATION_UPDATES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5855,7 +5855,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_MONITORS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_MONITORS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5919,7 +5919,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_NEWS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_NEWS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -5983,7 +5983,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_OBSERVATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_OBSERVATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -6047,7 +6047,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_SIGNALS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_SIGNALS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -6111,7 +6111,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_STORIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_STORIES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -6157,7 +6157,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_INTELLIGENCE_STORY_FEEDBACK`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_INTELLIGENCE_STORY_FEEDBACK`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -6244,7 +6244,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_MCP_SERVERS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_MCP_SERVERS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -6354,7 +6354,7 @@
           "target": "finished_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_MIGRATION_JOBS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_MIGRATION_JOBS`",
       "key_model": "PRIMARY",
       "owner_domain": "migration",
       "record_id": false,
@@ -6422,7 +6422,7 @@
           "target": "created_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_MIGRATION_SOURCES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_MIGRATION_SOURCES`",
       "key_model": "PRIMARY",
       "owner_domain": "migration",
       "record_id": false,
@@ -6538,7 +6538,7 @@
           "target": "finished_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ML_JOBS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ML_JOBS`",
       "key_model": "PRIMARY",
       "owner_domain": "ml_engine",
       "record_id": false,
@@ -6624,7 +6624,7 @@
           "target": "created_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_MODEL_ALIASES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_MODEL_ALIASES`",
       "key_model": "PRIMARY",
       "owner_domain": "llm_functions",
       "record_id": false,
@@ -6776,7 +6776,7 @@
           "target": "duration_ms"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_NOTEBOOK_EXECUTIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_NOTEBOOK_EXECUTIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "notebooks",
       "record_id": false,
@@ -6814,7 +6814,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_NOTEBOOK_PACKAGES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_NOTEBOOK_PACKAGES`",
       "key_model": "PRIMARY",
       "owner_domain": "notebooks",
       "record_id": false,
@@ -6912,7 +6912,7 @@
           "target": "end_reason"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_NOTEBOOK_RUNTIMES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_NOTEBOOK_RUNTIMES`",
       "key_model": "PRIMARY",
       "owner_domain": "notebooks",
       "record_id": false,
@@ -6974,7 +6974,7 @@
           "target": "updated_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_OBJECT_TAGS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_OBJECT_TAGS`",
       "key_model": "PRIMARY",
       "owner_domain": "catalog",
       "record_id": false,
@@ -7037,7 +7037,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_ALIASES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_ALIASES`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7101,7 +7101,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_COMPILATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_COMPILATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7165,7 +7165,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_CONCEPTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_CONCEPTS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7229,7 +7229,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_DERIVED`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_DERIVED`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7293,7 +7293,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_DOMAINS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_DOMAINS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7357,7 +7357,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_EVAL_CASES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_EVAL_CASES`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7421,7 +7421,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_EVAL_RESULTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_EVAL_RESULTS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7485,7 +7485,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_EVAL_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_EVAL_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7549,7 +7549,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_PROPOSALS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_PROPOSALS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7613,7 +7613,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_RELATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_RELATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7677,7 +7677,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_RELEASES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_RELEASES`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7741,7 +7741,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_ONTOLOGY_REPRESENTATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_ONTOLOGY_REPRESENTATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "ontology",
       "record_id": false,
@@ -7805,7 +7805,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_PINNED_QUERIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_PINNED_QUERIES`",
       "key_model": "PRIMARY",
       "owner_domain": "query",
       "record_id": false,
@@ -7855,7 +7855,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SECURITY_POLICIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SECURITY_POLICIES`",
       "key_model": "PRIMARY",
       "owner_domain": "access_control",
       "record_id": false,
@@ -7905,7 +7905,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SECURITY_ROLE_PROJECTIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SECURITY_ROLE_PROJECTIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "access_control",
       "record_id": false,
@@ -7967,7 +7967,7 @@
           "target": "synced_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SEMANTIC_BI_DATASETS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SEMANTIC_BI_DATASETS`",
       "key_model": "PRIMARY",
       "owner_domain": "superset",
       "record_id": false,
@@ -8048,7 +8048,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SEMANTIC_MODELS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SEMANTIC_MODELS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -8104,7 +8104,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SEMANTIC_MODEL_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SEMANTIC_MODEL_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -8196,7 +8196,7 @@
           "target": "success_count"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SEMANTIC_VERIFIED_QUERIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SEMANTIC_VERIFIED_QUERIES`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -8300,7 +8300,7 @@
           "target": "news_updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SEMANTIC_VIEWS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SEMANTIC_VIEWS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -8371,7 +8371,7 @@
           "target": "activated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SEMANTIC_VIEW_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SEMANTIC_VIEW_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "intelligence",
       "record_id": false,
@@ -8416,7 +8416,7 @@
           "target": "content"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_SKILL_BODY_CHUNKS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_SKILL_BODY_CHUNKS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -8480,7 +8480,7 @@
           "target": "created_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STAGES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STAGES`",
       "key_model": "PRIMARY",
       "owner_domain": "stages",
       "record_id": false,
@@ -8578,7 +8578,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STREAMS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STREAMS`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -8638,7 +8638,7 @@
           "target": "initial_commit_seq"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STREAM_DEFINITIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STREAM_DEFINITIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -8742,7 +8742,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STREAM_SOURCES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STREAM_SOURCES`",
       "key_model": "PRIMARY",
       "owner_domain": "streams",
       "record_id": false,
@@ -8840,7 +8840,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STUDIO_ARTIFACTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STUDIO_ARTIFACTS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -8919,7 +8919,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STUDIO_DELIVERABLES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STUDIO_DELIVERABLES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -8993,7 +8993,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STUDIO_MISSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STUDIO_MISSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -9067,7 +9067,7 @@
           "target": "payload"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STUDIO_RESOURCES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STUDIO_RESOURCES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -9141,7 +9141,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STUDIO_RESOURCE_GRANTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STUDIO_RESOURCE_GRANTS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -9198,7 +9198,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_STUDIO_SHARES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_STUDIO_SHARES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -9332,7 +9332,7 @@
           "target": "when_ast"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_TASKS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_TASKS`",
       "key_model": "PRIMARY",
       "owner_domain": "task_orchestration",
       "record_id": false,
@@ -9382,7 +9382,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_TASK_EDGES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_TASK_EDGES`",
       "key_model": "PRIMARY",
       "owner_domain": "task_orchestration",
       "record_id": false,
@@ -9468,7 +9468,7 @@
           "target": "overlap_policy"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_TASK_GRAPH_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_TASK_GRAPH_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "task_orchestration",
       "record_id": false,
@@ -9506,7 +9506,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_TASK_ROLE_BINDINGS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_TASK_ROLE_BINDINGS`",
       "key_model": "PRIMARY",
       "owner_domain": "task_orchestration",
       "record_id": false,
@@ -9592,7 +9592,7 @@
           "target": "output"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_TASK_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_TASK_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "task_orchestration",
       "record_id": false,
@@ -9660,7 +9660,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_TOOLS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_TOOLS`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -9698,7 +9698,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_USER_PREFERENCES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_USER_PREFERENCES`",
       "key_model": "PRIMARY",
       "owner_domain": "common/preferences (physical); per-key owners in WAVE_A_REVIEW.md",
       "record_id": false,
@@ -9803,7 +9803,7 @@
           "target": "decided_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_VERIFIED_QUERY_CANDIDATES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_VERIFIED_QUERY_CANDIDATES`",
       "key_model": "PRIMARY",
       "owner_domain": "agents",
       "record_id": false,
@@ -9853,7 +9853,7 @@
           "target": "is_deleted"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_WORKSPACES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_WORKSPACES`",
       "key_model": "PRIMARY",
       "owner_domain": "workspaces",
       "record_id": false,
@@ -9939,7 +9939,7 @@
           "target": "is_deleted"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_WORKSPACE_ENTRIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_WORKSPACE_ENTRIES`",
       "key_model": "PRIMARY",
       "owner_domain": "workspaces",
       "record_id": false,
@@ -10001,7 +10001,7 @@
           "target": "created_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_WORKSPACE_FILE_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_WORKSPACE_FILE_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "workspaces",
       "record_id": false,
@@ -10045,7 +10045,7 @@
           "target": "granted_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`CONFIG_WORKSPACE_SHARES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`CONFIG_WORKSPACE_SHARES`",
       "key_model": "PRIMARY",
       "owner_domain": "workspaces",
       "record_id": false,
@@ -10132,7 +10132,7 @@
           "target": "completed_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`LINEAGE_LOAD_HISTORY`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`LINEAGE_LOAD_HISTORY`",
       "key_model": "DUPLICATE",
       "owner_domain": "pipes",
       "record_id": true,
@@ -10174,7 +10174,7 @@
           "target": "expires_epoch"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`ML_EPHEMERAL_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`ML_EPHEMERAL_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "ml_engine",
       "record_id": false,
@@ -10272,7 +10272,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`ML_MODELS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`ML_MODELS`",
       "key_model": "PRIMARY",
       "owner_domain": "ml_engine",
       "record_id": false,
@@ -10339,7 +10339,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`ML_MODEL_ALIASES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`ML_MODEL_ALIASES`",
       "key_model": "PRIMARY",
       "owner_domain": "ml_engine",
       "record_id": false,
@@ -10492,7 +10492,7 @@
           "target": "created_by"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`ML_MODEL_VERSIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`ML_MODEL_VERSIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "ml_engine",
       "record_id": false,
@@ -10620,7 +10620,7 @@
           "target": "updated_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`ML_RUNS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`ML_RUNS`",
       "key_model": "PRIMARY",
       "owner_domain": "ml_engine",
       "record_id": false,
@@ -10688,7 +10688,7 @@
           "target": "collected_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUALITY_TABLE_STATS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUALITY_TABLE_STATS`",
       "key_model": "DUPLICATE",
       "owner_domain": "monitoring",
       "record_id": true,
@@ -10754,7 +10754,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_ACTIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_ACTIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -10822,7 +10822,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_BASELINES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_BASELINES`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -10890,7 +10890,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_ENROLLMENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_ENROLLMENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -10958,7 +10958,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_EVIDENCE`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_EVIDENCE`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11026,7 +11026,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_EXPERIMENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_EXPERIMENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11094,7 +11094,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_FAMILIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_FAMILIES`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11162,7 +11162,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_INCIDENTS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_INCIDENTS`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11230,7 +11230,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_JOBS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_JOBS`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11298,7 +11298,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_OBSERVATIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_OBSERVATIONS`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11366,7 +11366,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_OPPORTUNITIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_OPPORTUNITIES`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11434,7 +11434,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_OUTCOMES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_OUTCOMES`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11502,7 +11502,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_POLICIES`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_POLICIES`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11570,7 +11570,7 @@
           "target": "expires_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`QUERY_AUTOPILOT_ROLLUPS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`QUERY_AUTOPILOT_ROLLUPS`",
       "key_model": "PRIMARY",
       "owner_domain": "query_autopilot",
       "record_id": false,
@@ -11638,7 +11638,7 @@
           "target": "checksum"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`STAGE_FILE_MANIFEST`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`STAGE_FILE_MANIFEST`",
       "key_model": "DUPLICATE",
       "owner_domain": "stages",
       "record_id": true,
@@ -11716,7 +11716,7 @@
           "target": "duration_ms"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`USAGE_LLM_FUNCTIONS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`USAGE_LLM_FUNCTIONS`",
       "key_model": "DUPLICATE",
       "owner_domain": "llm_functions",
       "record_id": true,
@@ -11812,7 +11812,7 @@
           "target": "completed_at"
         }
       ],
-      "count_query": "SELECT COUNT(*) FROM NOVA_SYSTEM.`USAGE_QUERY_STATS`",
+      "count_query": "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.`USAGE_QUERY_STATS`",
       "key_model": "DUPLICATE",
       "owner_domain": "monitoring",
       "record_id": true,

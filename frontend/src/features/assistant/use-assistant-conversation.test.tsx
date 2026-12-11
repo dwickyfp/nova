@@ -6,10 +6,10 @@ import { useAssistantConversation } from "./use-assistant-conversation";
 
 const attachment: AttachedQuery = {
   id: "att-1",
-  sql: "select * from NOVA_ANALYTICS.default.channel_performance",
+  sql: "select * from LAKESPACE_ANALYTICS.default.channel_performance",
   tabId: "tab-1",
   fileName: "Untitled-2.sql",
-  database: "NOVA_ANALYTICS",
+  database: "LAKESPACE_ANALYTICS",
   schema: "default",
   role: "ACCOUNTADMIN",
   startLine: 1,

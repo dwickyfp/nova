@@ -6,9 +6,9 @@ Revision 0017 prepares the eight LakeSpace Stream control tables in `lakespace_m
 `AUDIT_STREAM_CONSUMPTION_OPERATIONS`, `AUDIT_STREAM_CONSUMPTIONS` and
 `AUDIT_STREAM_SOURCE_COMMITS`. `StreamMetadataRepository`
 (`backend/app/modules/streams/metadata_repository.py`) is the prepared
-replacement for the `NOVA_SYSTEM` control paths of `ClaimRepository`,
+replacement for the `LAKESPACE_SYSTEM` control paths of `ClaimRepository`,
 `StreamRepository`, `StarRocksConsumptionJournal` and the control half of
-`SourceRegistry`. Running code still uses `NOVA_SYSTEM`; nothing imports the
+`SourceRegistry`. Running code still uses `LAKESPACE_SYSTEM`; nothing imports the
 repository until the all-domain cutover.
 
 ## What stays in the engine
@@ -16,13 +16,13 @@ repository until the all-domain cutover.
 Per the Wave B review, these are LakeSpace control tables only. Out of scope and
 staying in StarRocks:
 
-- the per-source journal (`__nova_stream_changes_*`) and lineage
-  (`__nova_stream_lineage_*`) tables, which must commit with the source/target
+- the per-source journal (`__lakespace_stream_changes_*`) and lineage
+  (`__lakespace_stream_lineage_*`) tables, which must commit with the source/target
   data in the engine transaction and are written only through `writer_conn`.
   Ranger's `nova-managed/stream-journals` deny policy (every access type, so
   their names are not listed either) keeps them from every other principal
   except `ACCOUNTADMIN`, the SQL frontend refuses user SQL
-  naming `__nova_stream_*`, and a `DROPPED` source's journal tables and writer
+  naming `__lakespace_stream_*`, and a `DROPPED` source's journal tables and writer
   policy are removed (see `docs/sql_docs/13-lakespace-streams.md`);
 - engine observations: `SourceRegistry.engine_identity`, `partition_versions`,
   `columns`, `StreamService._table_exists` and `TargetCommitVerifier`

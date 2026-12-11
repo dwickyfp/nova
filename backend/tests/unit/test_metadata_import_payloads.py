@@ -119,7 +119,7 @@ def test_model_bytes_are_streamed_without_loading_or_deserialization(monkeypatch
         ObjectArtifactStore, "_connection", lambda _: SimpleNamespace(bucket="fixture")
     )
     ref = module.PayloadReference(
-        "ML_MODEL_VERSIONS", "a" * 64, "model", "nova-artifact://fixture/model", 26
+        "ML_MODEL_VERSIONS", "a" * 64, "model", "lakespace-artifact://fixture/model", 26
     )
     # A truncated response is refused even if its bytes have a valid digest.
     with pytest.raises(module.PayloadVerificationError, match="incomplete_read"):

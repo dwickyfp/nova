@@ -25,7 +25,7 @@ from app.modules.access_control.security_context import SecurityContext
 
 #: The active role a SERVICE actor reports. Workload grants and forced RLS,
 #: not this label, decide what a service may touch.
-SERVICE_ROLE = "NOVA_WORKER"
+SERVICE_ROLE = "LAKESPACE_WORKER"
 
 Connection = psycopg.AsyncConnection[dict[str, Any]]
 
@@ -35,7 +35,7 @@ def service_actor(workload: str) -> SecurityContext:
     if not workload or not workload.replace("_", "").isalnum():
         raise ValueError("Invalid workload name")
     return SecurityContext(
-        principal=f"nova-{workload}",
+        principal=f"lakespace-{workload}",
         active_role=SERVICE_ROLE,
         principal_type="SERVICE",
     )

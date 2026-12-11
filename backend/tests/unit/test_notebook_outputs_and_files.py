@@ -56,7 +56,7 @@ def test_payload_results_are_not_shown_as_output():
     collector = OutputCollector(max_bytes=10_000)
     bundle = {
         "application/vnd.lakespace.payload+json": json.dumps({"x": 1}),
-        "text/plain": "<nova>",
+        "text/plain": "<lakespace>",
     }
     assert collector.accept(KernelEvent(type="result", bundle=bundle)) is None
     assert payload_of(bundle) == {"x": 1} and collector.final() == []
@@ -70,7 +70,7 @@ def test_summary_describes_the_first_table():
                 "schema": [{"name": "a"}],
                 "rows": [[1], [2]],
                 "total_rows": None,
-                "origin": "nova",
+                "origin": "lakespace",
             },
         }
     ]
@@ -78,7 +78,7 @@ def test_summary_describes_the_first_table():
         "columns": ["a"],
         "preview_rows": 2,
         "total_rows": None,
-        "origin": "nova",
+        "origin": "lakespace",
     }
 
 

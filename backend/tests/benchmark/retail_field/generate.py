@@ -21,7 +21,7 @@ from pathlib import Path
 SEED = 20261106
 START = date(2026, 5, 1)
 END = date(2026, 11, 4)
-DATABASE = "NOVA_RETAIL_FIELD"
+DATABASE = "LAKESPACE_RETAIL_FIELD"
 
 #: City -> (region, depot coordinate, districts with centre coordinates).
 CITIES = {

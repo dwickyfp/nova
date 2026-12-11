@@ -757,7 +757,7 @@ services:
       HOME: /tmp
       # The Polaris realm, set here once for Polaris, its bootstrap and the
       # engine bootstrap. A deployment keeps the realm it was created with
-      # (one created before this setting: nova); a realm cannot be renamed.  rebrand-r8d: keep
+      # (one created before this setting: nova); a realm cannot be renamed.  rebrand-r8d: keep, rebrand-r8: keep
       LAKESPACE_POLARIS_REALM: &polaris-realm lakespace
       POLARIS_PERSISTENCE_TYPE: relational-jdbc
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://lakespace-catalog-db:5432/polaris?currentSchema=polaris_schema

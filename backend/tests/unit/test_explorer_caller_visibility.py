@@ -457,7 +457,7 @@ async def test_catalogs_carry_their_source_and_groups(monkeypatch):
     install_store(
         monkeypatch,
         catalogs=[
-            {"name": "pg_shop", "catalog_type": "postgres", "managed": True, "source": "nova"},
+            {"name": "pg_shop", "catalog_type": "postgres", "managed": True, "source": "lakespace"},
             {"name": "raw_jdbc", "catalog_type": "jdbc"},
         ],
     )
@@ -492,8 +492,8 @@ async def test_a_connection_backed_catalog_names_its_sign_in_method_only(monkeyp
         monkeypatch,
         catalogs=[
             {"name": "snowflake_prod", "catalog_type": "snowflake", "managed": True,
-             "source": "nova", "properties": {"lakespace.connection": "sf_conn"}},
-            {"name": "pg_shop", "catalog_type": "postgres", "managed": True, "source": "nova",
+             "source": "lakespace", "properties": {"lakespace.connection": "sf_conn"}},
+            {"name": "pg_shop", "catalog_type": "postgres", "managed": True, "source": "lakespace",
              "properties": {}},
         ],
     )

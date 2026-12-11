@@ -1073,7 +1073,7 @@ class TestDropTask:
         with pytest.raises(TaskLoweringError, match="run in progress"):
             await drop_lakespace_task("solo", "sales", "etl", ANALYST)
 
-    async def test_unknown_name_is_not_a_nova_task(self, drop_repo):
+    async def test_unknown_name_is_not_a_lakespace_task(self, drop_repo):
         from app.modules.task_orchestration.lowering import drop_lakespace_task
 
         assert await drop_lakespace_task("native_tpl", "sales", "etl", ANALYST) is None

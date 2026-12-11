@@ -27,7 +27,7 @@ from app.modules.assistant.metadata_repository import AssistantMetadataRepositor
 
 #: The scheduled learning scan and its consolidation steps run as this service
 #: principal, never as the person whose question is being learned.
-LEARNING_PRINCIPAL = "nova_learning"
+LEARNING_PRINCIPAL = "lakespace_learning"
 LEARNING_ROLE = "PUBLIC"
 
 

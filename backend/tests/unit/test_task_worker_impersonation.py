@@ -71,7 +71,7 @@ class _Conn:
 
 def test_worker_requires_dedicated_account_pair():
     with pytest.raises(ValueError, match="both"):
-        DelegateExecutor(None, impersonation_user="nova_task_worker")
+        DelegateExecutor(None, impersonation_user="lakespace_task_worker")
     with pytest.raises(ValueError, match="dedicated"):
         DelegateExecutor(None, impersonation_user="root", impersonation_password="pw")
 

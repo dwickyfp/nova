@@ -17,7 +17,7 @@ EMBEDDING = {
     "provider_id": "provider-1",
     "name": "text-embedding-3-small",
     "type": "embedding",
-    "logical_alias": "nova.embedding.default",
+    "logical_alias": "lakespace.embedding.default",
     "revision": "2026-09",
     "dimensions": 1536,
     "modality": "text",
@@ -75,7 +75,7 @@ def registry(monkeypatch, fake_metadata_db):
 async def test_alias_collision_is_rejected(registry):
     registry.models.return_value = [{"id": "other-model", **EMBEDDING}]
     with pytest.raises(ValueError, match="alias already exists"):
-        await AIService()._assert_unique_alias(registry, "nova.embedding.default")
+        await AIService()._assert_unique_alias(registry, "lakespace.embedding.default")
     registry.models.assert_awaited_once_with()
 
 
@@ -83,7 +83,7 @@ async def test_existing_alias_can_be_updated(registry):
     registry.models.return_value = [{"id": "model-1", **EMBEDDING}]
     await AIService()._assert_unique_alias(
         registry,
-        "nova.embedding.default",
+        "lakespace.embedding.default",
         exclude_id="model-1",
     )
 
@@ -112,7 +112,7 @@ async def test_create_embedding_persists_revision_and_dimensions(
     definition = changes.create_model.call_args.args[1]
     assert (definition.revision, definition.dimensions) == ("2026-09", 1536)
     assert (definition.logical_alias, definition.modality, definition.metric) == (
-        "nova.embedding.default",
+        "lakespace.embedding.default",
         "text",
         "cosine",
     )

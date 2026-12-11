@@ -121,11 +121,11 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
                 "entrypoint": [
                     "bash",
                     "-ceu",
-                    "install -d -o postgres -g postgres -m 0700 /run/nova-tls; "
-                    "install -o postgres -g postgres -m 0600 /certs/server.key /run/nova-tls/key; "
-                    "install -o postgres -g postgres -m 0644 /certs/server.crt /run/nova-tls/cert; "
+                    "install -d -o postgres -g postgres -m 0700 /run/pg-tls; "
+                    "install -o postgres -g postgres -m 0600 /certs/server.key /run/pg-tls/key; "
+                    "install -o postgres -g postgres -m 0644 /certs/server.crt /run/pg-tls/cert; "
                     "exec docker-entrypoint.sh postgres -c ssl=on "
-                    "-c ssl_key_file=/run/nova-tls/key -c ssl_cert_file=/run/nova-tls/cert",
+                    "-c ssl_key_file=/run/pg-tls/key -c ssl_cert_file=/run/pg-tls/cert",
                 ],
                 "volumes": [
                     "lakespace_control_pg:/var/lib/postgresql/data",

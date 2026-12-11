@@ -1,4 +1,4 @@
-"""Regression tests for the credential leak via ``NOVA_SYSTEM.AUDIT_LOG``.
+"""Regression tests for the credential leak via ``LAKESPACE_SYSTEM.AUDIT_LOG``.
 
 The bug these cover: ``QueryService.execute`` injected real storage credentials
 into the SQL sent to StarRocks, then handed that same credential-bearing string
@@ -216,7 +216,7 @@ class TestValueQuoteMatrix:
     The original patterns pinned the value to ``'[^']*'``. The key already
     accepted single/double/backtick/bare spellings, but a value written with
     double quotes — ``'aws.s3.access_key'="AKIA…"`` — was left untouched and the
-    raw credential reached ``NOVA_SYSTEM.AUDIT_LOG`` and the API response.
+    raw credential reached ``LAKESPACE_SYSTEM.AUDIT_LOG`` and the API response.
 
     The table below is the issue's acceptance matrix plus the combinations the
     first fix missed: a bare key with a double-quoted value

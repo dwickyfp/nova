@@ -66,23 +66,23 @@ describe('extractStageCompletionContext', () => {
 describe('buildStageCompletionPath', () => {
   it('requests stage names using the active database only', () => {
     expect(
-      buildStageCompletionPath('NOVA_ANALYTICS', {
+      buildStageCompletionPath('LAKESPACE_ANALYTICS', {
         kind: 'stage',
         prefix: '',
       })
-    ).toBe('/query/completions?kind=stage&database=NOVA_ANALYTICS&prefix=')
+    ).toBe('/query/completions?kind=stage&database=LAKESPACE_ANALYTICS&prefix=')
   })
 
   it('requests realtime contents for the selected stage folder', () => {
     expect(
-      buildStageCompletionPath('NOVA_ANALYTICS', {
+      buildStageCompletionPath('LAKESPACE_ANALYTICS', {
         kind: 'stage_path',
         stage: 'raw_data',
         folder: 'incoming.daily',
         prefix: 'ord',
       })
     ).toBe(
-      '/query/completions?kind=stage_file&database=NOVA_ANALYTICS&prefix=ord&stage=raw_data&folder=incoming.daily'
+      '/query/completions?kind=stage_file&database=LAKESPACE_ANALYTICS&prefix=ord&stage=raw_data&folder=incoming.daily'
     )
   })
 })

@@ -1,6 +1,6 @@
 """Reconciliation for worker restarts and lost native task traces (NOVA-37).
 
-Redis is ephemeral transport; ``NOVA_SYSTEM`` is the source of truth (design
+Redis is ephemeral transport; ``LAKESPACE_SYSTEM`` is the source of truth (design
 §2). Three failure modes need a re-derivation path that does **not** depend on
 the stream:
 
@@ -115,7 +115,7 @@ STOPPED_REPORTING_MESSAGE = (
 #: The same message as written before the rename; stored runs may still carry it.
 _LEGACY_STOPPED_REPORTING_MESSAGE = (
     "This step stopped reporting progress; "
-    "Nova is confirming its outcome "  # rebrand-r3f: keep, rebrand-r8b: keep (R8f2 rewrites runs)
+    "Nova is confirming its outcome "  # rebrand-r3f: keep, rebrand-r8b: keep, rebrand-r8: keep
     "and will not repeat it"
 )
 
@@ -530,7 +530,7 @@ class Reconciler:
         logger.info("graph run %s settled as failed: abandoned step outcome unknown", graph_run_id)
         await write_audit_log(
             event_type="task_graph_run",
-            user_name="nova-reconciler",
+            user_name="lakespace-reconciler",
             action="GRAPH_RUN_FAILED",
             object_type="TASK_GRAPH_RUN",
             object_name=graph_run_id,
@@ -724,7 +724,7 @@ class Reconciler:
     ) -> None:
         await write_audit_log(
             event_type="task_reconcile",
-            user_name=str(task.get("created_by") or "nova-reconciler"),
+            user_name=str(task.get("created_by") or "lakespace-reconciler"),
             action=action,
             object_type="TASK",
             object_name=task_name,

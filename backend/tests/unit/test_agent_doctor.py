@@ -51,7 +51,7 @@ def run(identifier, status="pass", *, version=None, date="2026-10-01T00:00:00+00
         "status": "passed" if status == "pass" else "failed",
         "source": "evaluation",
         "promotion_eligible": status == "pass",
-        "scorer_set_version": "nova-agent-scorers:1",
+        "scorer_set_version": "lakespace-agent-scorers:1",
         "cases": [deepcopy(CASE)],
         "case_fingerprint": fingerprint([CASE]),
         "gates": {},

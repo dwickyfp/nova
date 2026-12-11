@@ -14,9 +14,9 @@ from typing import Any
 #: The metadata key LakeSpace writes on the notebook and on each cell.
 KEY = "lakespace"
 #: The earlier metadata key, read only.
-LEGACY_KEY = "nova"  # rebrand-r8b: keep (read old notebooks)
+LEGACY_KEY = "nova"  # rebrand-r8b: keep, rebrand-r8: keep (read old notebooks)
 #: The earlier name of the ``lakespace`` SQL engine, read only.
-LEGACY_ENGINE = "nova"  # rebrand-r8b: keep (read old notebooks)
+LEGACY_ENGINE = "nova"  # rebrand-r8b: keep, rebrand-r8: keep (read old notebooks)
 
 
 def lakespace_metadata(metadata: dict[str, Any]) -> Any:

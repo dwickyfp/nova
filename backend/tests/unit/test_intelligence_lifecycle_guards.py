@@ -17,7 +17,7 @@ def test_search_rejects_ambiguous_or_unsafe_source_columns(columns):
     with pytest.raises(ValidationError):
         SearchIndexCreate(
             name="catalog",
-            source_relation="NOVA_SYSTEM.docs",
+            source_relation="LAKESPACE_SYSTEM.docs",
             key_columns=["id"],
             content_columns=columns,
         )
@@ -28,7 +28,7 @@ def test_feature_view_rejects_duplicate_columns():
         FeatureViewDefinition(
             name="orders",
             entity_id="entity-1",
-            source_relation="NOVA_SYSTEM.orders",
+            source_relation="LAKESPACE_SYSTEM.orders",
             event_timestamp="at",
             feature_columns=["amount", "AMOUNT"],
         )
@@ -40,7 +40,7 @@ async def test_search_denies_projection_when_source_access_is_revoked(monkeypatc
     row = dict.fromkeys(_INDEX_FIELDS)
     row.update(
         status="ACTIVE",
-        source_relation="NOVA_SYSTEM.secret",
+        source_relation="LAKESPACE_SYSTEM.secret",
         key_columns=[],
         content_columns=[],
         filter_columns=[],

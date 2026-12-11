@@ -39,7 +39,7 @@ from app.modules.tasks.service import TaskService
 #: Payloads confirmed by QA on live StarRocks 4.1.4. Each closes the clause
 #: it is injected into and opens a second statement that sets a marker the
 #: harness would observe if it ran.
-INJECTED_INTERVAL = "1 HOUR) AS INSERT INTO qa_nova89.t SELECT 1; SET @m1 = 77; --"
+INJECTED_INTERVAL = "1 HOUR) AS INSERT INTO qa_lakespace89.t SELECT 1; SET @m1 = 77; --"
 INJECTED_START_TIME = "2026-01-01') EVERY(INTERVAL 1 HOUR); SET @m2 = 77; --"
 INJECTED_PROPERTY_KEY = "replication_num'; SET @m3 = 77; --"
 INJECTED_PROPERTY_VALUE = "1'; SET @m4 = 77; --"
@@ -100,8 +100,8 @@ def repo() -> ObjectRepository:
 def _task_payload(**overrides) -> dict:
     payload = {
         "name": "t1",
-        "sql": "INSERT INTO qa_nova89.t SELECT 1",
-        "database": "qa_nova89",
+        "sql": "INSERT INTO qa_lakespace89.t SELECT 1",
+        "database": "qa_lakespace89",
         "schedule_type": "periodic",
         "interval": "1 HOUR",
         "start_time": None,
@@ -146,7 +146,7 @@ class TestTaskIntervalIsAllowListed:
         assert f"EVERY(INTERVAL {interval})" in result["sql"]
         # The session switches to the task database first so an unqualified
         # body resolves; the submit is the last statement.
-        assert conn.calls == ["USE `qa_nova89`", result["sql"]]
+        assert conn.calls == ["USE `qa_lakespace89`", result["sql"]]
 
     async def test_injection_marker_never_reaches_the_connection(self, service, conn):
         with pytest.raises(ForbiddenSQLError):
@@ -188,7 +188,7 @@ class TestTaskStartTimeIsAllowListed:
         assert f"SCHEDULE START('{start_time}')" in result["sql"]
         # The session switches to the task database first so an unqualified
         # body resolves; the submit is the last statement.
-        assert conn.calls == ["USE `qa_nova89`", result["sql"]]
+        assert conn.calls == ["USE `qa_lakespace89`", result["sql"]]
 
 
 # ── AC1/AC2: tasks/service.py — properties ──────────────────────────────────
@@ -226,7 +226,7 @@ class TestTaskPropertiesAreAllowListed:
         assert 'PROPERTIES ("replication_num" = "3", "storage_medium" = "SSD")' in result["sql"]
         # The session switches to the task database first so an unqualified
         # body resolves; the submit is the last statement.
-        assert conn.calls == ["USE `qa_nova89`", result["sql"]]
+        assert conn.calls == ["USE `qa_lakespace89`", result["sql"]]
 
 
 # ── AC1/AC2/AC3: SET ROLE identifier allow-list ─────────────────────────────

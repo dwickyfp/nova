@@ -161,7 +161,7 @@ async def test_task_worker_reads_the_due_time_its_occurrence_was_reserved_for(jo
     leader = await control(jobs, "acquire", "tasks", uuid4())
     due = occurrence()
     await reserve(jobs, leader, due)
-    worker = SecurityContext(principal="runtime-task", active_role="NOVA_WORKER",
+    worker = SecurityContext(principal="runtime-task", active_role="LAKESPACE_WORKER",
                              principal_type="SERVICE")
     async with jobs("task", worker) as connection:
         tasks = TaskMetadataRepository(connection, worker)

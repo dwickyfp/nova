@@ -98,13 +98,13 @@ async def test_new_stage_names_cannot_select_an_existing_namespace(registration)
     ]
     assert len(registration) == 2
     for row in rows:
-        assert row["base_prefix"] == f"nova/stages/{row['id']}"
+        assert row["base_prefix"] == f"lakespace/stages/{row['id']}"
         assert UUID(row["id"]).version == 4
         assert row["created_by"] == "analyst"
     assert rows[0]["base_prefix"] != rows[1]["base_prefix"]
 
 
-@pytest.mark.parametrize("prefix", ["other/private", "/", "../outside", "nova/stages/victim"])
+@pytest.mark.parametrize("prefix", ["other/private", "/", "../outside", "lakespace/stages/victim"])
 async def test_non_admin_cannot_register_an_existing_prefix(registration, prefix):
     with pytest.raises(StageAccessDenied):
         await service.stage_service.create_stage(

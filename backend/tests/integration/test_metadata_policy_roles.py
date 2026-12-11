@@ -32,12 +32,12 @@ pytestmark = pytest.mark.metadata_pg
 
 VERSION = len(load_migrations())
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
-ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
+ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec", "SECURITYADMIN", session_id="login-sec")
 #: The app's service roles, built in by 0118.
 BUILT_IN_SERVICES = ("ai_search", "monitoring", "syntax_analysis")
-READER = SecurityContext("nova-policy", "NOVA_WORKER", principal_type="SERVICE")
+READER = SecurityContext("lakespace-policy", "LAKESPACE_WORKER", principal_type="SERVICE")
 
 
 def person(name, role):
@@ -152,7 +152,7 @@ async def test_accountadmin_is_built_in_and_roles_fold_to_lowercase(store):
     assert roles["analyst"]["store_revision"] == start + 1
     [event] = await store.events("analyst")
     assert (event["action"], event["user_name"], event["metadata_table"]) == (
-        "CREATE_ROLE", "nova_admin", "lakespace_roles")
+        "CREATE_ROLE", "lakespace_admin", "lakespace_roles")
 
 
 async def test_bad_names_are_refused(store):
@@ -167,8 +167,8 @@ async def test_bad_names_are_refused(store):
 
 async def test_only_administrators_on_the_web_login_change_roles(store):
     await store.create("analyst")
-    for actor in (person("alice", "analyst"), READER,
-                  SecurityContext("nova-sign-in", "NOVA_WORKER", principal_type="SERVICE")):
+    sign_in = SecurityContext("lakespace-sign-in", "LAKESPACE_WORKER", principal_type="SERVICE")
+    for actor in (person("alice", "analyst"), READER, sign_in):
         with pytest.raises(MetadataPermissionDenied):
             await store.create("builder", actor=actor)
         with pytest.raises(MetadataPermissionDenied):

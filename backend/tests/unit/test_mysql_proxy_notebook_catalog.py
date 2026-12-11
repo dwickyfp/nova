@@ -90,7 +90,7 @@ class CatalogService:
             return [QueryResult(error="Access denied; you need the SELECT privilege")]
         if sql == "SHOW DATABASES":
             return [QueryResult(columns=["Database"],
-                                rows=[["sales"], ["NOVA_SYSTEM"], ["information_schema"]])]
+                                rows=[["sales"], ["LAKESPACE_SYSTEM"], ["information_schema"]])]
         if sql == "SHOW TABLES FROM `sales`":
             return [QueryResult(columns=["Tables_in_sales"], rows=[["orders"], ["secret"]])]
         if sql == "SHOW FULL COLUMNS FROM `sales`.`orders`":

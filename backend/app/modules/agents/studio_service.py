@@ -36,7 +36,7 @@ from app.modules.agents.studio_schemas import (
 logger = logging.getLogger(__name__)
 
 #: Preference keys. The ``studio.`` prefix keeps them out of the reserved
-#: ``nova.`` namespace used for account flags.
+#: ``lakespace.`` namespace used for account flags.
 _KEY_PREFIX = "studio."
 _PREF_KEYS = (
     "theme",

@@ -67,7 +67,7 @@ class AuditEvent:
     schema_name: str | None = None
     decision: str | None = None
     ranger_policy_ids: str | None = None
-    nova_execution_id: str | None = None
+    lakespace_execution_id: str | None = None
     engine_query_ids: tuple[str, ...] | None = field(default=None)
     execution_purpose: str | None = None
     ip_address: str | None = None
@@ -91,7 +91,7 @@ class AuditEvent:
             "schema_name": 128,
             "decision": 32,
             "ranger_policy_ids": 2048,
-            "nova_execution_id": 64,
+            "lakespace_execution_id": 64,
             "execution_purpose": 16,
             "ip_address": 45,
             "client_ip": 45,
@@ -176,11 +176,11 @@ class AuditRepository:
                 return created
             existing = await self.get(identity)
             cursor = await self._connection.execute(
-                "SELECT current_setting('nova.principal') AS user_name, "
-                "current_setting('nova.active_role') AS active_role, "
-                "current_setting('nova.security_context_version')::bigint "
+                "SELECT current_setting('lakespace.principal') AS user_name, "
+                "current_setting('lakespace.active_role') AS active_role, "
+                "current_setting('lakespace.security_context_version')::bigint "
                 "AS security_context_version, "
-                "current_setting('nova.principal_type') AS principal_type, "
+                "current_setting('lakespace.principal_type') AS principal_type, "
                 "session_user AS writer_role"
             )
             actor = await cursor.fetchone()

@@ -629,7 +629,7 @@ def redact_sql_credentials(sql: str) -> str:
 
     Used on everything derived from the statement that actually reaches the
     engine (``QueryResponse.executed_sql``) *before* it is persisted to
-    ``NOVA_SYSTEM.AUDIT_LOG`` or returned to a client. Redaction is value-only:
+    ``LAKESPACE_SYSTEM.AUDIT_LOG`` or returned to a client. Redaction is value-only:
     parameter names, paths, formats and the rest of the statement stay intact,
     so an audit row still documents what was run.
 

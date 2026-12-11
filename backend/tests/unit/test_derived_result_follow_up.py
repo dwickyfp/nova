@@ -21,7 +21,7 @@ QUERY_CALL = "bfcd5f1f-92d0-4264-838b-1c9bbb60706b"
 COMPUTE_CALL = "ca1dd398-462a-43a8-a40d-fbba61228e0d"
 ORDERS_SQL = (
     "SELECT\n  `orders`.`order_id` AS `order_id`,\n  SUM(`orders`.`total_amount`) AS "
-    "`revenue`\nFROM `NOVA_DEMO`.`orders` AS `orders`\nGROUP BY `orders`.`order_id`\n"
+    "`revenue`\nFROM `LAKESPACE_DEMO`.`orders` AS `orders`\nGROUP BY `orders`.`order_id`\n"
     "ORDER BY `revenue` DESC"
 )
 ORDER_ROWS = [

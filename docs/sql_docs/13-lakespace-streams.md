@@ -196,7 +196,7 @@ function, so LakeSpace runs a statement the engine authorizes before it fails
 harmlessly: `ALTER TABLE <source> DROP ROLLUP <random name>` for `ALTER` (no
 such rollup), and `CREATE TABLE <db>.<random name> … replication_num = 0` for
 `CREATE TABLE` (zero replicas are refused). The random names start with
-`__nova_stream_check_`. An access error refuses with `STREAM_ACCESS_DENIED`;
+`__lakespace_stream_check_`. An access error refuses with `STREAM_ACCESS_DENIED`;
 any other outcome is not proof, and the Stream is refused as unverified
 (also `STREAM_ACCESS_DENIED`). These statements appear in the engine's audit
 log under your name.
@@ -263,13 +263,13 @@ account and its Ranger policy were removed in W5.
 ### Journal tables
 
 Each source keeps its change journal and lineage in two tables beside it,
-`__nova_stream_changes_<id>` and `__nova_stream_lineage_<id>`. They hold every
+`__lakespace_stream_changes_<id>` and `__lakespace_stream_lineage_<id>`. They hold every
 historical row image of the source, so only the writer may use them:
 
 * Before the first journal is created, LakeSpace creates the Ranger policy
   `nova-managed/stream-journals`. It denies **every access type** of the <!-- rebrand-r8: keep (StarRocks-era Ranger policy, history) -->
   StarRocks Ranger service definition (read from Ranger, not a fixed list) on
-  `__nova_stream_*` in every database to the `public` group, with exceptions
+  `__lakespace_stream_*` in every database to the `public` group, with exceptions
   for the writer role and `ACCOUNTADMIN`. A wildcard grant such as `sales.*`
   therefore reaches neither the journals' rows nor their names: they are left
   out of `SHOW TABLES`, `SHOW FULL TABLES` and the `information_schema` views,
@@ -283,7 +283,7 @@ historical row image of the source, so only the writer may use them:
   added. Without Ranger, without `STREAM_WRITER_ROLE`, or when the service
   definition cannot be read, `CREATE STREAM` fails instead of creating an
   unprotected journal.
-* User SQL that names a `__nova_stream_*` table (in any position: `FROM`,
+* User SQL that names a `__lakespace_stream_*` table (in any position: `FROM`,
   `INSERT INTO`, `DROP TABLE`, `DESC`, a view or `CREATE TABLE … AS`) is
   refused by the SQL frontend before it reaches the engine.
 * When the last Stream of a source is dropped, the source becomes `DROPPED`,

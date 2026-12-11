@@ -1,13 +1,13 @@
 version: 0.1.1
 name: lakespace_sales
-description: E-commerce sales model over the built-in NOVA_DEMO warehouse.
+description: E-commerce sales model over the built-in LAKESPACE_DEMO warehouse.
 ai_context:
   instructions: >-
     Use this model for revenue, order, customer, product, and category questions.
-    Order amounts are stored on NOVA_DEMO.orders.total_amount.
+    Order amounts are stored on LAKESPACE_DEMO.orders.total_amount.
 datasets:
   - name: orders
-    source: NOVA_DEMO.orders
+    source: LAKESPACE_DEMO.orders
     primary_key: [order_id]
     description: One row per customer order.
     ai_context:
@@ -73,7 +73,7 @@ datasets:
           synonyms: [city, destination]
         dimension: {}
   - name: customers
-    source: NOVA_DEMO.customers
+    source: LAKESPACE_DEMO.customers
     primary_key: [customer_id]
     description: Customer master data.
     ai_context:
@@ -118,7 +118,7 @@ datasets:
           is_time: true
         description: When the customer was created
   - name: order_items
-    source: NOVA_DEMO.order_items
+    source: LAKESPACE_DEMO.order_items
     primary_key: [item_id]
     description: Line items of an order.
     fields:
@@ -157,7 +157,7 @@ datasets:
         datatype: Decimal
         description: Line total in IDR
   - name: products
-    source: NOVA_CATALOG.products
+    source: LAKESPACE_CATALOG.products
     primary_key: [product_id]
     description: Product catalog.
     ai_context:

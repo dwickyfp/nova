@@ -13,7 +13,7 @@ Rules this module keeps:
   role and is audited, refusals included. The check runs before a credential
   is resolved, so a refused caller never causes a secret lookup.
 * **References, not secrets.** A connection row holds ``secret_ref``. It names a
-  secret store entry (``aws://...`` or an ARN) or ``nova://<connection>``, a
+  secret store entry (``aws://...`` or an ARN) or ``lakespace://<connection>``, a
   credential entered through LakeSpace and stored Fernet-encrypted in
   ``CATALOG_CONNECTION_CREDENTIALS``. Entry is write-only: nothing here returns
   a credential, an endpoint, or a reference to a client.
@@ -35,6 +35,7 @@ from app.modules.access_control.security_context import SecurityContext, Securit
 from app.modules.access_control.service import AccessControlError, AccessControlService
 from app.storage.secrets import _SCHEME_ALIASES, SecretResolutionError, resolve_secret_reference
 
+from . import legacy_connections
 from .errors import CatalogError, safe_catalog_name
 from .metadata_repository import (
     CONNECTION_DEFINITION,
@@ -66,7 +67,7 @@ __all__ = [
     "validate_secret_ref",
 ]
 
-MANAGED_SCHEME = "nova://"
+MANAGED_SCHEME = legacy_connections.MANAGED_SCHEME
 #: The property a LakeSpace foreign catalog stores its connection name under.
 CONNECTION_PROPERTY = "lakespace.connection"
 
@@ -89,7 +90,7 @@ def safe_name(name: str) -> str:
 def validate_secret_ref(value: str) -> str:
     """Accept a secret *reference* and refuse anything that could be a secret.
 
-    A reference must carry an explicit scheme (``aws://``, ``nova://``) or be a
+    A reference must carry an explicit scheme (``aws://``, ``lakespace://``) or be a
     Secrets Manager ARN. A bare value such as ``user:password`` is refused, so a
     credential typed into ``SECRET =`` is never persisted as if it were a name.
     """
@@ -104,7 +105,7 @@ def validate_secret_ref(value: str) -> str:
         return ref
     raise CatalogConnectionError(
         "SECRET must be a secret reference: aws://<name>, an AWS Secrets Manager "
-        "ARN, or nova://<connection> for credentials entered through LakeSpace"
+        "ARN, or lakespace://<connection> for credentials entered through LakeSpace"
     )
 
 
@@ -322,7 +323,7 @@ class ConnectionService:
             )
             if ref.startswith(MANAGED_SCHEME) and ref != _managed_ref(name):
                 raise CatalogConnectionError(
-                    f"A LakeSpace-managed credential belongs to one connection: use nova://{name}"
+                    f"A LakeSpace-managed credential belongs to one connection: use lakespace://{name}"
                 )
             if await self.repo.get(name) is not None:
                 if if_not_exists:
@@ -538,7 +539,7 @@ class ConnectionService:
                     "kind": "foreign",
                     "catalog_type": row["connector_type"],
                     "managed": True,
-                    "source": "nova",
+                    "source": "lakespace",
                     "comment": comment,
                     "properties": {**(properties or {}), CONNECTION_PROPERTY: connection},
                     "created_by": security.principal,

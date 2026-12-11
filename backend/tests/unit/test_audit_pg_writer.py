@@ -216,6 +216,6 @@ async def test_execution_telemetry_is_kept(audit_events):
     finally:
         telemetry.EXECUTION.reset(token)
     _, event, _ = audit_events[0]
-    assert event.nova_execution_id == "exec-1"
+    assert event.lakespace_execution_id == "exec-1"
     assert event.engine_query_ids == ("q-1",)
     assert Execution.audit_ids == [qid]

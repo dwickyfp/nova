@@ -9,9 +9,9 @@ constraint check, or creating any table.
 | --- | --- | --- |
 | `CONFIG_DEEP_RESEARCH_RUNS` | `run_id` | `backend/app/modules/agents/deep_research.py`, `RUNS_DDL`; repository create/get initialize this schema on demand |
 | `CONFIG_I18N_MESSAGES` | `language, message_id` | `backend/app/modules/assistant/messages.py`, `MESSAGES_DDL` |
-| `ML_MODELS_PK` | `model_id` | `backend/app/common/nova_system.py`, `ML_MODELS_PK_DDL` |
-| `ML_MODEL_ALIASES_PK` | `alias_name, owner_name, database_name` | `backend/app/common/nova_system.py`, `ML_ALIAS_PK_DDL` |
-| `ML_MODEL_VERSIONS_PK` | `model_id, version` | `backend/app/common/nova_system.py`, `ML_MODEL_VERSIONS_PK_DDL` |
+| `ML_MODELS_PK` | `model_id` | `backend/app/common/lakespace_system.py`, `ML_MODELS_PK_DDL` |
+| `ML_MODEL_ALIASES_PK` | `alias_name, owner_name, database_name` | `backend/app/common/lakespace_system.py`, `ML_ALIAS_PK_DDL` |
+| `ML_MODEL_VERSIONS_PK` | `model_id, version` | `backend/app/common/lakespace_system.py`, `ML_MODEL_VERSIONS_PK_DDL` |
 
 The three `_PK` tables are intermediate tables in `migrate_ml_metadata`, which
 copies old data and renames the helper to its canonical name. Their absence is

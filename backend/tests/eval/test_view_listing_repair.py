@@ -17,7 +17,7 @@ from tests.unit.test_assistant_stage_c import FakeResult
 async def test_view_listing_repair_runs_read_only_as_the_user(monkeypatch):
     corrected = (
         "SELECT TABLE_NAME FROM information_schema.views "
-        "WHERE TABLE_SCHEMA = 'NOVA_SALES' ORDER BY TABLE_NAME"
+        "WHERE TABLE_SCHEMA = 'LAKESPACE_SALES' ORDER BY TABLE_NAME"
     )
     execute = AsyncMock(return_value=[
         FakeResult(columns=["TABLE_NAME"], rows=[["vw_customer_360"]]),
@@ -39,14 +39,14 @@ async def test_view_listing_repair_runs_read_only_as_the_user(monkeypatch):
             "required_tools": ["query_execute"],
         },
     )
-    context = LoopContext(user_name="analyst", database="NOVA_SALES", user={
+    context = LoopContext(user_name="analyst", database="LAKESPACE_SALES", user={
         "username": "analyst", "encrypted_password": "test-encrypted-credential",
         "active_role": "ANALYST", "assigned_roles": ["ANALYST"],
         "session_id": "test-session", "security_context_version": 1,
     })
     consent = AsyncMock(return_value=False)
     frames = [frame async for frame in AssistantLoop(provider=provider, registry=registry).run(
-        thread=thread(), user_content="Daftar SQL view di NOVA_SALES", context=context,
+        thread=thread(), user_content="Daftar SQL view di LAKESPACE_SALES", context=context,
         resolve_consent=consent,
     )]
     result = TurnResult(frames=frames)

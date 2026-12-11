@@ -12,7 +12,7 @@ MODEL = {
     "provider_id": "provider-1",
     "name": "text-embedding-model",
     "type": "embedding",
-    "logical_alias": "nova.embedding.default",
+    "logical_alias": "lakespace.embedding.default",
     "revision": "rev-1",
     "dimensions": 3,
     "modality": "text",
@@ -41,7 +41,7 @@ def service(monkeypatch):
 
 
 async def test_resolves_pinned_model(service):
-    model = await service.resolve_model(alias="nova.embedding.default", revision="rev-1")
+    model = await service.resolve_model(alias="lakespace.embedding.default", revision="rev-1")
     assert model.model_id == "model-1"
     assert model.endpoint == "https://api.example.com/v1/embeddings"
     assert model.dimensions == 3
@@ -56,7 +56,7 @@ async def test_rejects_unknown_or_ambiguous_selection(service):
     with pytest.raises(EmbeddingError):
         await service.resolve_model()
     with pytest.raises(EmbeddingError):
-        await service.resolve_model(alias="nova.embedding.default", model_id="model-1")
+        await service.resolve_model(alias="lakespace.embedding.default", model_id="model-1")
     with pytest.raises(EmbeddingError):
         await service.resolve_model(alias="unknown")
 
@@ -148,7 +148,7 @@ async def test_unavailable_or_unsupported_provider_fails_closed(
 
     monkeypatch.setattr(embeddings.ai_service, "get_provider", get_provider)
     with pytest.raises(EmbeddingError, match=expected):
-        await service.resolve_model(alias="nova.embedding.default")
+        await service.resolve_model(alias="lakespace.embedding.default")
 
 
 async def test_non_text_model_and_missing_credential_fail_before_http(service, monkeypatch):

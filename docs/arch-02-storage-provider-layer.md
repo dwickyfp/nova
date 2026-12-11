@@ -8,7 +8,7 @@
 ## Architecture
 
 ```
-lakespace.yaml                         Stage (in NOVA_SYSTEM.CONFIG)
+lakespace.yaml                         Stage (in LAKESPACE_SYSTEM.CONFIG)
 ├── storage:                      ├── name: "stage1"
 │   connections:                  ├── storage_connection: "production" ← ref
 │     production:                 └── base_prefix: "datalake/bronze/stage1"
@@ -328,7 +328,7 @@ storage_connections = load_storage_connections()
 
 def resolve_stage_storage(stage_name: str, db: str, schema: str) -> StorageProvider:
     """Resolve stage → storage provider via lakespace.yaml."""
-    # Get stage from NOVA_SYSTEM.CONFIG
+    # Get stage from LAKESPACE_SYSTEM.CONFIG
     stage = stage_repo.find(db, schema, stage_name)
     if not stage:
         raise ValueError(f"Stage '{stage_name}' not found in {db}.{schema}")
@@ -361,5 +361,5 @@ StorageFactory.register("minio_iam", MinIOIAMProvider)
 #   type: minio_iam
 #   ...
 
-# No changes in NOVA_SYSTEM, SQL Dialect, or UI.
+# No changes in LAKESPACE_SYSTEM, SQL Dialect, or UI.
 ```

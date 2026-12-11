@@ -3,7 +3,7 @@
 When LakeSpace writes text itself (a rendering from result cells, a note about a
 removed number, a follow-up suggestion), it uses these messages. English is the
 source. Indonesian ships with LakeSpace; any other language is translated by the
-model once, checked, and cached in ``NOVA_SYSTEM``. A translation that drops or
+model once, checked, and cached in ``LAKESPACE_SYSTEM``. A translation that drops or
 adds a placeholder, or adds a digit, is rejected and English is used: numbers
 are only ever filled in by code.
 """

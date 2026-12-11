@@ -35,14 +35,14 @@ from app.modules.assistant.tools import ToolInvocation
 SECRET = "Bearer s3cr3t-fixture-token-value"
 NOW = datetime.now(UTC)
 SERVER = {
-    "server_id": "server-1", "owner_name": "__nova__", "name": "Targets",
+    "server_id": "server-1", "owner_name": "__lakespace__", "name": "Targets",
     "description": "", "transport": "http", "endpoint": "http://127.0.0.1:8299/mcp",
     "command": None, "args": [], "is_active": True, "last_status": None,
     "auth_header_names": [], "auth_headers_ciphertext": None,
     "created_at": NOW, "updated_at": NOW,
 }
 TOOL = {
-    "tool_id": "tool-1", "owner_name": "__nova__", "name": "get_store_targets",
+    "tool_id": "tool-1", "owner_name": "__lakespace__", "name": "get_store_targets",
     "description": "", "source": "mcp:server-1", "input_schema": {}, "is_enabled": True,
     "annotations": {}, "created_at": NOW, "updated_at": NOW,
 }
@@ -52,7 +52,7 @@ def client_for(active_role: str = "ACCOUNTADMIN") -> TestClient:
     app = FastAPI()
     app.include_router(studio_router.router)
     app.dependency_overrides[get_current_user] = lambda: {
-        "username": "nova_admin", "roles": ["ACCOUNTADMIN", "ANALYST"],
+        "username": "lakespace_admin", "roles": ["ACCOUNTADMIN", "ANALYST"],
         "active_role": active_role, "session_id": "s1",
     }
     return TestClient(app)
@@ -121,7 +121,7 @@ async def test_discover_records_annotations_as_information(monkeypatch):
          "annotations": READ_ONLY_HINT},
     ]))
     await studio_router.discover_mcp_server(
-        "server-1", {"username": "nova_admin", "active_role": "ACCOUNTADMIN"}
+        "server-1", {"username": "lakespace_admin", "active_role": "ACCOUNTADMIN"}
     )
     fields = upsert.await_args.kwargs["fields"]
     assert fields["annotations"] == READ_ONLY_HINT

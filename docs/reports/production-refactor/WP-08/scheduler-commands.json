@@ -140,7 +140,7 @@
       "tests/unit/test_metadata_scheduler.py",
       "tests/unit/test_metadata_schema.py",
       "tests/unit/test_notebook_data_tokens.py",
-      "tests/unit/test_nova119_assistant_ssrf_and_provider_gate.py",
+      "tests/unit/test_assistant_ssrf_and_provider_gate.py",
       "tests/unit/test_observability_metrics.py",
       "tests/unit/test_process_role.py",
       "tests/unit/test_superset_bridge.py",

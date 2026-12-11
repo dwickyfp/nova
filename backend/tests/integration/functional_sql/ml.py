@@ -62,7 +62,7 @@ class MLFixtures:
             f"AS SELECT x FROM {source}",
         }
         for kind, definition in definitions.items():
-            name = "nova_sql_model_" + uuid4().hex[:12]
+            name = "lakespace_sql_model_" + uuid4().hex[:12]
             fixture = {"name": name, "database_name": self.database, "kind": kind}
             self.models.append(fixture)
             self.checkpoint()
@@ -168,7 +168,7 @@ class MLFixtures:
                 Case(
                     "ml.alias_missing",
                     "ml",
-                    "SELECT ML_PREDICT('nova_sql_absent_alias',CAST(n AS DOUBLE)) "
+                    "SELECT ML_PREDICT('lakespace_sql_absent_alias',CAST(n AS DOUBLE)) "
                     "FROM numbers LIMIT 1",
                     error_code=1064,
                     error_contains="was not found",
@@ -176,7 +176,7 @@ class MLFixtures:
                 Case(
                     "ml.forecast_missing",
                     "ml",
-                    "SELECT * FROM ML_FORECAST(MODEL => 'nova_sql_absent_alias',HORIZON => 2)",
+                    "SELECT * FROM ML_FORECAST(MODEL => 'lakespace_sql_absent_alias',HORIZON => 2)",
                     error_code=1064,
                     error_contains="was not found",
                 ),

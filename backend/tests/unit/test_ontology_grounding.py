@@ -234,7 +234,7 @@ async def test_an_unreadable_ontology_fails_closed_including_missing_tables(worl
 
     async def missing(*_args, **_kwargs):
         raise Missing(5502, "Getting analyzing error. Detail message: Unknown table "
-                            "'NOVA_SYSTEM.CONFIG_ONTOLOGY_ALIASES'.")
+                            "'LAKESPACE_SYSTEM.CONFIG_ONTOLOGY_ALIASES'.")
 
     monkeypatch.setattr(grounding_module.concept_resolver, "resolve", missing)
     failed = await ground("revenue", context(), models(world))

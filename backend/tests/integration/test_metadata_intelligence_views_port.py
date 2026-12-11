@@ -61,7 +61,7 @@ async def test_link_sources_follow_the_active_or_newest_version(iq):  # noqa: F8
 async def test_port_reads_need_a_bound_actor(iq):  # noqa: F811
     view = await create_view(iq)
     async with iq.transaction(read_only=True) as (repo, conn):
-        await conn.execute("SELECT set_config('nova.principal','someone-else',true)")
+        await conn.execute("SELECT set_config('lakespace.principal','someone-else',true)")
         from app.core.metadata_db import MetadataPermissionDenied
 
         with pytest.raises(MetadataPermissionDenied):

@@ -90,7 +90,7 @@
   "finished_at": "2026-11-11T09:27:28.132524+00:00",
   "application_tree_sha256": "489df16dc4f4b9fa20169642ea44d0a3273116ae87ce4e58d9478401073e72d9",
   "source_baseline_commit": "c6a51ff2e5a94a46191884ded40fc15394de27ed",
-  "metadata_authority": "legacy StarRocks NOVA_SYSTEM; PostgreSQL cutover not performed",
+  "metadata_authority": "legacy StarRocks LAKESPACE_SYSTEM; PostgreSQL cutover not performed",
   "engine_version": "8.0.33",
   "topology": "existing single-host docker project; host API",
   "fe_image_id": "sha256:ba74dfa4ff6b5b5beca2bd639ddc9d3bc27164847a7b3650058be31526961c45",

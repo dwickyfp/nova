@@ -113,7 +113,7 @@ These are the rules from `AGENTS.md`, restated with their enforcement.
 Tracked configuration may contain connection metadata, environment placeholders,
 and supported secret references, never raw deployment secrets. StarRocks session
 passwords are encrypted in Redis; supported provider keys are encrypted before
-persistence in `NOVA_SYSTEM`. Use the existing encryption and secret-resolution
+persistence in `LAKESPACE_SYSTEM`. Use the existing encryption and secret-resolution
 adapters; do not silently store plaintext when encryption fails.
 
 Stored secret material and credential-bearing execution state must not appear in
@@ -136,7 +136,7 @@ The pipeline uses provider-agnostic FILES() parameters supplied by the storage p
 
 ### 3.4 Every action reaches the audit log
 
-`QueryService.execute` writes a `SUCCESS` **or** `ERROR` row to `NOVA_SYSTEM.AUDIT_LOG` for every attempt, including pre-engine refusals. `_audit_engine_result` covers the paths that return before the engine call (`service.py:398`).
+`QueryService.execute` writes a `SUCCESS` **or** `ERROR` row to `LAKESPACE_SYSTEM.AUDIT_LOG` for every attempt, including pre-engine refusals. `_audit_engine_result` covers the paths that return before the engine call (`service.py:398`).
 
 **Enforcement:** `tests/unit/test_query_pre_engine_audit.py`, `tests/unit/test_audit_credential_redaction.py`.
 
@@ -204,7 +204,7 @@ A `CredentialsRedactionError` from the redactor is fatal for the response being 
 Honest boundaries:
 
 - The guard is pattern-based, not a parser. It blocks the specific protected-object operations it knows; it is not a general SQL sandbox.
-- `NOVA_SYSTEM` is not made read-only. A privileged user with a direct StarRocks connection can write to it.
+- `LAKESPACE_SYSTEM` is not made read-only. A privileged user with a direct StarRocks connection can write to it.
 - A destructive statement with `confirm_destructive=true` **is executed** — confirmation is not a safety check on the effect, only an acknowledgement.
 - The internal ML prediction endpoints require a loopback (or trusted-proxy) peer plus the `X-Nova-Internal-Token` shared secret; they fail closed when `LAKESPACE_INTERNAL_TOKEN` is unset. Enforcement is in code (`ml_engine/internal_auth.py`), not deployment documentation (NOVA-90).
 

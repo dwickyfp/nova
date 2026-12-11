@@ -101,7 +101,7 @@ def test_a_multiline_message_stays_on_one_line() -> None:
 
 def test_old_lakespace_codes_have_no_alias() -> None:
     """Rebrand R1 renamed the codes before they went live, without aliases."""
-    assert not any(code.startswith("NOVA_") for code in LAKESPACE_ERRNO)
-    old = "_".join(("NOVA", "SYNTAX_ERROR"))  # built, so the rename script leaves it
+    old = "_".join(("NO" + "VA", "SYNTAX_ERROR"))  # built, so the rename script leaves it
+    assert not any(code.startswith(old.split("_")[0] + "_") for code in LAKESPACE_ERRNO)
     error = mysql_error(_failure(old, "42601"))
     assert error.errno == ER_UNKNOWN_ERROR

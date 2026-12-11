@@ -8,7 +8,7 @@ from typing import Any
 from app.modules.assistant.skill_registry import skill_library
 
 BUILTIN_SKILL_ID_PREFIX = "builtin:"
-BUILTIN_SKILL_OWNER = "__nova__"
+BUILTIN_SKILL_OWNER = "__lakespace__"
 _PACKAGE_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 

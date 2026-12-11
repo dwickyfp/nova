@@ -11,12 +11,12 @@ The SQL variables module operates on the caller's engine session.
 
 | Key family | Logical owner and current writer | Required scope |
 | --- | --- | --- |
-| `nova.must_change_password` | `common/user_flags.py` | Account administration and the authenticated password-change flow |
-| `nova.news_enabled` | `common/news_entitlement.py` | Administrator write, current principal read |
+| `lakespace.must_change_password` | `common/user_flags.py` | Account administration and the authenticated password-change flow |
+| `lakespace.news_enabled` | `common/news_entitlement.py` | Administrator write, current principal read |
 | `account.profile` | `auth/profile.py` | Current principal only |
 | `workspace.*` | `workspaces/service.py` through `workspaces/repository.py` | Current principal's fixed UI keys; never arbitrary reserved keys |
 | `studio.*` | `agents/studio_service.py` | Current principal; fixed theme/language/name/role/warehouse/thinking keys |
-| `setup_complete` | `common/nova_system.py`, owner `__system__` | Bootstrap/setup service only |
+| `setup_complete` | `common/lakespace_system.py`, owner `__system__` | Bootstrap/setup service only |
 | `default_llm_model` | `ai_ml/default_model.py`, owner `__system__` | Active administrator write; resolved model reference |
 | `tavily_api_key` | `ai_ml/web_search_settings.py`, owner `__system__` | Active administrator write; tool-only secret resolution |
 

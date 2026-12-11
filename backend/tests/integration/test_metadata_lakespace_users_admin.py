@@ -133,7 +133,7 @@ async def test_reset_and_drop(admin, store) -> None:  # noqa: F811
 
 async def test_refusals(admin) -> None:
     with pytest.raises(PermissionError):
-        await admin.create(ADMIN, _create(name="nova_admin"))
+        await admin.create(ADMIN, _create(name="lakespace_admin"))
     with pytest.raises(UserAdminError, match="session properties"):
         await admin.create(ADMIN, _create(database="sales"))
     with pytest.raises(UserAdminError, match="no host"):

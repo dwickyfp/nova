@@ -32,7 +32,7 @@ PHRASES = Path(__file__).resolve().parents[4] / "docs/testing/supernova/conversa
 SOURCE_SET = "serbadata_business"
 TEST_SET = "conversation_terms"
 AGENT = "b3cf95d8-eb3e-4aa7-bb4c-3d2a520509f8"
-PEOPLE = (("nova_admin", "ACCOUNTADMIN", "LAKESPACE_BENCH_PASSWORD"),
+PEOPLE = (("lakespace_admin", "ACCOUNTADMIN", "LAKESPACE_BENCH_PASSWORD"),
           ("retail_steward_test", "retail_steward", "LAKESPACE_BENCH_STEWARD_PASSWORD"))
 _TERM = re.compile(r"measure term: '([^']+)'")
 

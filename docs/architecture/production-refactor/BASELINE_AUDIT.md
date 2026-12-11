@@ -14,7 +14,7 @@ row counts and observation timestamps. It contains no table row payloads or
 credentials. The application was running during collection: these counts are
 not a transactionally consistent export and must never authorize cutover.
 
-- 157 live NOVA_SYSTEM tables: 150 Primary Key, seven Duplicate Key tables.
+- 157 live LAKESPACE_SYSTEM tables: 150 Primary Key, seven Duplicate Key tables.
 - Three live agent tables have no current application reference:
   CONFIG_AGENT_CAPABILITIES (zero rows), CONFIG_AGENT_MESSAGES (117 rows), and
   CONFIG_AGENT_SESSION_EVENTS (4,910 rows). Removal commit `ea845165` explains the

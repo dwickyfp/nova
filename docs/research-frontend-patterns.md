@@ -412,15 +412,15 @@ type ExplorerNode = {
 │  SHOW ALTER MATERIALIZED VIEW FROM `db`                              │
 │  SET ROLE {role}               (per-connection RBAC)                 │
 │                                                                      │
-│  + NOVA_SYSTEM.CONFIG_STAGES    (stage configs, schema info)         │
-│  + NOVA_SYSTEM.AUDIT_LOG        (query history)                      │
-│  + NOVA_SYSTEM.CONFIG_WORKSPACE_ENTRIES (saved files)                │
-│  + NOVA_SYSTEM.CONFIG_USER_PREFERENCES  (user prefs)                │
+│  + LAKESPACE_SYSTEM.CONFIG_STAGES    (stage configs, schema info)         │
+│  + LAKESPACE_SYSTEM.AUDIT_LOG        (query history)                      │
+│  + LAKESPACE_SYSTEM.CONFIG_WORKSPACE_ENTRIES (saved files)                │
+│  + LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES  (user prefs)                │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Connection Architecture:
-- **System pool** (`db.system_conn()`): Admin connection for `NOVA_SYSTEM` queries (workspace files, audit logs, stage configs)
+- **System pool** (`db.system_conn()`): Admin connection for `LAKESPACE_SYSTEM` queries (workspace files, audit logs, stage configs)
 - **User connections** (`db.user_conn(username, password)`): Per-request, no pool. Each API call creates a fresh MySQL connection with the user's credentials, ensuring **RBAC is enforced by StarRocks itself**.
 
 ---
@@ -479,7 +479,7 @@ type WorkspaceTabState = {
 
 ### D. Dual Sidebar Modes
 The sidebar has two tabs:
-- **Workspaces**: File tree (saved SQL files in NOVA_SYSTEM)
+- **Workspaces**: File tree (saved SQL files in LAKESPACE_SYSTEM)
 - **Databases**: Live StarRocks object browser (progressive disclosure)
 
 ### E. SQL Autocomplete
@@ -495,7 +495,7 @@ The Monaco editor fetches completions contextually:
 ### F. Database vs Schema Distinction
 In LakeSpace's StarRocks model:
 - **Database** = StarRocks database (real, `SHOW DATABASES`)
-- **Schema** = LakeSpace concept stored in `NOVA_SYSTEM.CONFIG_STAGES` (not StarRocks native schemas)
+- **Schema** = LakeSpace concept stored in `LAKESPACE_SYSTEM.CONFIG_STAGES` (not StarRocks native schemas)
 - Tables/views are **database-scoped** (only shown under "default" schema)
 - Stages are **schema-scoped** (from CONFIG_STAGES)
 
@@ -551,7 +551,7 @@ WorkspacesPage
 │   ├── Tabs (Workspaces | Databases)
 │   ├── Search + Refresh
 │   ├── [Workspaces tab]:
-│   │   └── WorkspaceTree (file tree from NOVA_SYSTEM)
+│   │   └── WorkspaceTree (file tree from LAKESPACE_SYSTEM)
 │   │       └── WorkspaceEntry (file/folder nodes)
 │   └── [Databases tab]:
 │       └── DatabaseExplorer
@@ -586,4 +586,4 @@ WorkspacesPage
 
 5. **`api.get` uses plain `fetch`, not axios** — Despite axios being listed as a dependency (and used in the QueryClient error handler for `AxiosError`), the actual API client uses native `fetch`. The AxiosError handling in `main.tsx` is likely a legacy pattern.
 
-6. **Schemas are a LakeSpace concept** — StarRocks doesn't have schemas in the traditional sense. LakeSpace stores "schemas" in `NOVA_SYSTEM.CONFIG_STAGES` as a namespace for stages. Tables/views are always shown under the "default" schema.
+6. **Schemas are a LakeSpace concept** — StarRocks doesn't have schemas in the traditional sense. LakeSpace stores "schemas" in `LAKESPACE_SYSTEM.CONFIG_STAGES` as a namespace for stages. Tables/views are always shown under the "default" schema.

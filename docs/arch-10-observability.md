@@ -21,7 +21,7 @@ Stage/policy HTTP probes ─────┘
 LakeSpace's existing admin-gated monitoring API continues to provide detailed
 query, audit, task, and readiness records. Prometheus stores operational time
 series; Grafana presents those series in six provisioned dashboards. The
-observability stack never queries `NOVA_SYSTEM` directly and adds no persistent
+observability stack never queries `LAKESPACE_SYSTEM` directly and adds no persistent
 application database.
 
 ## Implementation

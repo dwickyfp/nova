@@ -1,6 +1,6 @@
 """Intelligence control metadata in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of the Semantic View
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of the Semantic View
 service, :class:`IntelligenceRepository`, the Business Event revision store,
 News feedback and AI Search metadata, switched in at the all-domain cutover.
 It closes the Wave E and Wave H gaps in the new store:
@@ -115,10 +115,10 @@ class IntelligenceMetadataRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Intelligence metadata requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version)),
         )
@@ -1442,7 +1442,7 @@ def user_actor(user: dict[str, Any]) -> SecurityContext:
 def service_actor(service: str) -> SecurityContext:
     """An explicit service-principal context for maintenance and scheduled work."""
     return SecurityContext(
-        principal=f"nova-service:{service}", active_role="NOVA_SERVICE",
+        principal=f"lakespace-service:{service}", active_role="LAKESPACE_SERVICE",
         principal_type="SERVICE",
     )
 
@@ -1453,7 +1453,7 @@ async def intelligence_metadata(
 ) -> AsyncIterator[IntelligenceMetadataRepository]:
     """One actor-bound PG transaction holding the Intelligence repository.
 
-    There is no ``NOVA_SYSTEM`` fallback: without an installed metadata
+    There is no ``LAKESPACE_SYSTEM`` fallback: without an installed metadata
     database the call fails with 503.
     """
     from app.core.metadata_scope import metadata_transaction

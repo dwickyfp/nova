@@ -1,6 +1,6 @@
 """LLM provider client for the assistant (E4a).
 
-The assistant **reuses** ``NOVA_SYSTEM.CONFIG_AI_PROVIDERS`` via
+The assistant **reuses** ``LAKESPACE_SYSTEM.CONFIG_AI_PROVIDERS`` via
 ``ai_service`` (``app/modules/ai_ml/service.py``); it does not add a second
 provider table or a second credential to manage. That was decision E4a.
 

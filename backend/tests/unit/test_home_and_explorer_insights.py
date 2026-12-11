@@ -522,7 +522,7 @@ async def test_history_of_a_relation_the_caller_cannot_list_is_not_read(monkeypa
 
 
 @pytest.mark.parametrize("name, service", [
-    ("lakespace.svc", True), ("svc_loader", True), ("nova_stream_writer", True),
+    ("lakespace.svc", True), ("svc_loader", True), ("lakespace_stream_writer", True),
     ("sara", False), ("Revenue Analyst", False), ("svcadmin", False),
 ])
 def test_service_users_follow_the_naming_convention(name, service):

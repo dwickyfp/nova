@@ -152,7 +152,7 @@ At startup, `semantic_migration.py` copies legacy Agent Studio definitions and v
 
 Metadata and source access require the caller's identity and active role. Search rehydrates hits through that session. Feature and Semantic queries use the source relation under Ranger. Agent Studio's `semantic_query` answers natural-language questions against bound active Views or a release's pinned published versions; `semantic_view_query` takes explicit metrics and dimensions. Both use the same View catalog. Astro can use the structured View tool directly. The assistant also exposes consent-gated `ai_search` and `feature_lookup`. Astro answers product questions from packaged, cited reference knowledge without executing these data tools. The bounded assistant evaluation suite covers explanation routing and the data tools.
 
-Operational checks: inspect Search index versions and sync state when a build fails; use the retry route after restoring provider availability. Check embedding model revision/dimensions before rebuilding. Keep the previous active version until evaluation passes. If Redis is down, offline Feature lookup remains available. Audit events are written to `NOVA_SYSTEM.AUDIT.LOG` for lifecycle and query operations.
+Operational checks: inspect Search index versions and sync state when a build fails; use the retry route after restoring provider availability. Check embedding model revision/dimensions before rebuilding. Keep the previous active version until evaluation passes. If Redis is down, offline Feature lookup remains available. Audit events are written to `LAKESPACE_SYSTEM.AUDIT.LOG` for lifecycle and query operations.
 
 ## Limitations
 

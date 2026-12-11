@@ -1,7 +1,7 @@
 """Per-user News entitlement stored in the preference metadata (PostgreSQL).
 
 News is a managerial surface, so an administrator switches it on per user. The
-flag uses the reserved ``nova.`` key namespace next to the other account flags
+flag uses the reserved ``lakespace.`` key namespace next to the other account flags
 in :mod:`app.common.user_flags`; no user-facing preference writer can set it.
 
 The entitlement is an additional product gate layered *after* data
@@ -22,10 +22,14 @@ from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.modules.access_control.security_context import SecurityContext
 
-NEWS_ENABLED = "nova.news_enabled"
+NEWS_ENABLED = "lakespace.news_enabled"
 
 #: Scheduled execution accounts publish editions; they never read the newspaper.
-_SERVICE_ACCOUNT_PREFIX = "nova_task_service_"
+#: Accounts created before the rename keep the earlier prefix.
+_SERVICE_ACCOUNT_PREFIXES = (
+    "lakespace_task_service_",
+    "nova_task_service_",  # rebrand-r8b: keep, rebrand-r8: keep
+)
 
 _DENIED_DETAIL = "News is not enabled for this account"
 
@@ -46,7 +50,7 @@ async def is_news_enabled(username: str, actor: SecurityContext) -> bool:
 
 
 def is_scheduled_execution_account(username: str) -> bool:
-    return username.startswith(_SERVICE_ACCOUNT_PREFIX)
+    return username.startswith(_SERVICE_ACCOUNT_PREFIXES)
 
 
 async def set_news_enabled(username: str, *, enabled: bool, actor: dict) -> None:

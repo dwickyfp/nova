@@ -100,7 +100,7 @@ backend/
     ├── test_sql_dialect.py
     ├── test_storage_providers.py
     └── test_stage_service.py
-    └── test_nova_system.py
+    └── test_lakespace_system.py
 ```
 
 ---

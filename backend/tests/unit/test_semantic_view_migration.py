@@ -44,7 +44,7 @@ class _LegacyStore:
         plan = SemanticPlan(metrics=("total_revenue",))
         sql = SemanticCompiler().compile(ir, plan).sql
         self.models = [[
-            "legacy-model-id", "owner", "nova_sales", "Sales", "NOVA_DEMO", "",
+            "legacy-model-id", "owner", "lakespace_sales", "Sales", "LAKESPACE_DEMO", "",
             "0.1.1", definition, "source-file-id", LEGACY_TIME, LEGACY_TIME,
         ]]
         self.verified = [
@@ -58,8 +58,8 @@ class _LegacyStore:
         self.views: dict[str, dict] = {}
         if collision:
             self.views["other-view"] = {
-                "id": "other-view", "name": "nova_sales", "catalog_name": "default_catalog",
-                "database_name": "NOVA_DEMO", "schema_name": "", "active_version": 1,
+                "id": "other-view", "name": "lakespace_sales", "catalog_name": "default_catalog",
+                "database_name": "LAKESPACE_DEMO", "schema_name": "", "active_version": 1,
                 "status": "ACTIVE", "visibility": "PUBLIC", "owner_name": "someone",
                 "metadata_revision": 2,
             }
@@ -164,7 +164,7 @@ async def test_migration_preserves_private_identity_vqr_and_is_idempotent(monkey
     view = store.views["legacy-model-id"]
     assert view["visibility"] == "PRIVATE"
     assert view["status"] == "ACTIVE"
-    assert view["name"] == "nova_sales_legacymo"
+    assert view["name"] == "lakespace_sales_legacymo"
     definition = store.versions["legacy-model-id"]["definition"]
     assert definition["name"] == view["name"]
     assert len(definition["verified_queries"]) == 21
@@ -173,15 +173,15 @@ async def test_migration_preserves_private_identity_vqr_and_is_idempotent(monkey
     assert migration["source_file_id"] == "source-file-id"
     # The store makes a new view its creator's draft: the import runs as the
     # migration service and records the legacy owner and times in the report.
-    assert view["owner_name"] == "nova-service:semantic-migration"
+    assert view["owner_name"] == "lakespace-service:semantic-migration"
     assert migration["legacy_owner"] == "owner"
     assert migration["legacy_created_at"] == LEGACY_TIME.isoformat()
-    assert store.actors[0] == ("nova-service:semantic-migration", "SERVICE", True)
+    assert store.actors[0] == ("lakespace-service:semantic-migration", "SERVICE", True)
     assert {actor[:2] for actor in store.actors} == {
-        ("nova-service:semantic-migration", "SERVICE")
+        ("lakespace-service:semantic-migration", "SERVICE")
     }
     audit.assert_awaited_once()
-    assert audit.await_args.kwargs["user_name"] == "nova-service:semantic-migration"
+    assert audit.await_args.kwargs["user_name"] == "lakespace-service:semantic-migration"
 
     second = await migrate_legacy_semantic_models()
     assert second["imported"] == 0
@@ -194,7 +194,7 @@ async def test_migration_preserves_private_identity_vqr_and_is_idempotent(monkey
 @pytest.mark.asyncio
 async def test_invalid_legacy_verified_query_remains_draft_for_review(monkeypatch):
     store = _LegacyStore(count=1)
-    store.verified[0][6] = "DELETE FROM NOVA_DEMO.orders"
+    store.verified[0][6] = "DELETE FROM LAKESPACE_DEMO.orders"
     _install(monkeypatch, store)
 
     report = await migrate_legacy_semantic_models()
@@ -221,7 +221,7 @@ async def test_unsupported_legacy_shape_becomes_private_review_draft(monkeypatch
     assert report["unresolved"] == []
     view = store.views["legacy-model-id"]
     assert view["name"] == "legacy_legacymodelid"
-    assert view["database_name"] == "NOVA_SYSTEM"
+    assert view["database_name"] == "LAKESPACE_SYSTEM"
     assert view["visibility"] == "PRIVATE"
     assert view["status"] == "DRAFT"
     version = store.versions["legacy-model-id"]
@@ -270,8 +270,8 @@ async def test_a_validated_legacy_draft_is_published_on_rerun(monkeypatch):
     # earlier import whose publication did not happen.
     store.publish = original_publish
     await store.create_view(
-        catalog="default_catalog", database="NOVA_DEMO", schema="", name="nova_sales",
-        view_id="legacy-model-id", definition={"name": "nova_sales"}, fingerprint="f",
+        catalog="default_catalog", database="LAKESPACE_DEMO", schema="", name="lakespace_sales",
+        view_id="legacy-model-id", definition={"name": "lakespace_sales"}, fingerprint="f",
         visibility="PRIVATE",
     )
     await store.record_validation("legacy-model-id", 1, {
@@ -290,7 +290,7 @@ async def test_a_foreign_view_with_the_legacy_id_is_not_taken_over(monkeypatch):
     _install(monkeypatch, store)
     store.actors.append(("someone", "USER", False))
     await store.create_view(
-        catalog="default_catalog", database="NOVA_DEMO", schema="", name="other",
+        catalog="default_catalog", database="LAKESPACE_DEMO", schema="", name="other",
         view_id="legacy-model-id", definition={"name": "other"}, fingerprint="f",
     )
 
@@ -320,6 +320,6 @@ async def test_native_import_defers_verified_models_before_any_write(monkeypatch
         {"model_id": "legacy-model-id", "owner": "owner"},
     ]
     assert report["imported"] == 0 and not store.views and not store.versions
-    assert store.actors == [("nova-service:semantic-migration", "SERVICE", True)]
+    assert store.actors == [("lakespace-service:semantic-migration", "SERVICE", True)]
     assert (store.models, store.verified) == (models, queries)
     audit.assert_not_awaited()

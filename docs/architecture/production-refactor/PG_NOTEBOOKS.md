@@ -4,7 +4,7 @@ Revision 0015 prepares `CONFIG_NOTEBOOK_RUNTIMES`, `CONFIG_NOTEBOOK_EXECUTIONS`
 and `CONFIG_NOTEBOOK_PACKAGES` in `lakespace_meta`, with
 `NotebookMetadataRepository` as the prepared replacement for
 `NotebookRepository`. It is storage preparation for the all-domain cutover:
-the running worker and API still use `NOVA_SYSTEM`, and nothing in the running
+the running worker and API still use `LAKESPACE_SYSTEM`, and nothing in the running
 application imports the new repository.
 
 ## Ownership

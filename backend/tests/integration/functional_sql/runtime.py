@@ -18,7 +18,7 @@ class Target:
     host: str = "127.0.0.1"
     #: LakeSpace's MySQL listener (``PROXY_PORT``), never an engine port.
     port: int = field(default_factory=lambda: settings.PROXY_PORT)
-    user: str = "nova_admin"
+    user: str = "lakespace_admin"
     password: str = field(default="", repr=False)
     api_url: str = "http://127.0.0.1:8000"
     role: str | None = "ACCOUNTADMIN"
@@ -110,7 +110,7 @@ async def mysql_cli(
     target: Target, sql: str, *, database: str | None = None
 ) -> tuple[int, str, str]:
     # The option file keeps the password out of process arguments and Docker metadata.
-    with tempfile.TemporaryDirectory(prefix="nova-sql-client-") as directory:
+    with tempfile.TemporaryDirectory(prefix="lakespace-sql-client-") as directory:
         path = Path(directory) / "client.cnf"
         def option_value(value):
             return (
@@ -133,10 +133,10 @@ async def mysql_cli(
             "--rm",
             "-i",
             "--mount",
-            f"type=bind,source={path},target=/run/nova-client.cnf,readonly",
+            f"type=bind,source={path},target=/run/lakespace-client.cnf,readonly",
             "mysql:8.0",
             "mysql",
-            "--defaults-extra-file=/run/nova-client.cnf",
+            "--defaults-extra-file=/run/lakespace-client.cnf",
             "--protocol=TCP",
             "--ssl-mode=DISABLED",
             "--batch",

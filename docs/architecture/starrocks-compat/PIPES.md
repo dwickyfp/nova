@@ -45,13 +45,13 @@ exact-type planner; `QueryService` has no pipe branch.
 
 Forced RLS: web/query see pipes whose `owner_role` is the active role, or all
 pipes for administrators (`pipe_visible`); ledger rows follow their pipe. The
-task login sees rows only as the `nova-pipes` SERVICE actor (`pipe_worker`).
+task login sees rows only as the `lakespace-pipes` SERVICE actor (`pipe_worker`).
 Column grants restrict every write; row triggers keep identity and definition
 immutable, require `revision+1` for property/state changes, keep lease
 generation monotonic and allow only the file and batch transitions listed.
 Statement triggers reuse `task_write_guard` (workload login + active epoch).
 Inventory: `PG_STORAGE_OWNERSHIP.csv`. These are new PG-native tables with no
-`NOVA_SYSTEM` source, so they have no `METADATA_OWNERSHIP.csv` import row.
+`LAKESPACE_SYSTEM` source, so they have no `METADATA_OWNERSHIP.csv` import row.
 
 ## External effects and exactly-once
 

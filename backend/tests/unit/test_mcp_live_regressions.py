@@ -130,7 +130,7 @@ async def test_rediscovery_keeps_disabled_switch_and_disables_removed_tools(monk
         {"name": "get_store_targets", "description": "Targets", "input_schema": {}},
     ]))
     result = await studio_router.discover_mcp_server(
-        "server-1", {"username": "nova_admin", "active_role": "ACCOUNTADMIN"}
+        "server-1", {"username": "lakespace_admin", "active_role": "ACCOUNTADMIN"}
     )
     assert result.ok and result.tools_discovered == 2
     enabled = {
@@ -138,7 +138,7 @@ async def test_rediscovery_keeps_disabled_switch_and_disables_removed_tools(monk
         for c in upsert.await_args_list
     }
     assert enabled == {"fx_convert": False, "get_store_targets": True}
-    disable.assert_awaited_once_with("tool-2", owner_name="__nova__", enabled=False)
+    disable.assert_awaited_once_with("tool-2", owner_name="__lakespace__", enabled=False)
 
 
 def test_fixture_skill_packages_parse_as_the_upload_route_does():
@@ -183,4 +183,4 @@ def test_chosen_tools_step_names_an_external_tool_by_its_label():
     tools = {runner.name: runner}
     phrase = _chosen_tools_phrase(tools.get, [runner.name, "load_skill"])
     assert "LakeSpace test tools: fx convert" in phrase
-    assert "mcp" not in phrase.lower().replace("nova test tools", "")
+    assert "mcp" not in phrase.lower().replace("lakespace test tools", "")

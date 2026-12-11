@@ -53,7 +53,7 @@ MAX_EXTERNAL_COLUMNS = 20
 MAX_EXTERNAL_BYTES = 32_768
 MAX_EXTERNAL_TEXT = 200
 #: The only owner whose connectors exist: registered by an active ACCOUNTADMIN.
-_ADMIN_CONNECTOR_OWNER = "__nova__"
+_ADMIN_CONNECTOR_OWNER = "__lakespace__"
 
 
 def _scalar(value: Any) -> bool:

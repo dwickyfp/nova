@@ -84,7 +84,7 @@ def test_a_reversal_ships_beside_its_migration_and_is_checked_like_one(tmp_path)
 
 
 def test_the_user_store_reversal_drops_everything_its_migration_creates():
-    migration = next(m for m in load_migrations() if m.name == "0065_nova_users.sql")
+    migration = next(m for m in load_migrations() if m.name == "0065_nova_users.sql")  # rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
     reversal = load_reversal(migration)
     created = set(re.findall(
         r"CREATE (?:CONSTRAINT )?(?:TABLE|FUNCTION) "
@@ -99,22 +99,22 @@ def test_applied_migrations_keep_their_bytes_and_install_under_the_current_names
     and installs into lakespace_meta with lakespace_meta_* roles; longer words that
     start with the old name are not it."""
     body = (
-        "CREATE TABLE nova_meta.t (id int);\n"  # rebrand-r7a: keep
-        "GRANT SELECT ON nova_meta.t TO nova_meta_web;\n"  # rebrand-r7a: keep
-        "-- nova_metadata and x_nova_meta stay\n"  # rebrand-r7a: keep
-        "SELECT 'nova_meta_' || 'task';\n"  # rebrand-r7a: keep
+        "CREATE TABLE nova_meta.t (id int);\n"  # rebrand-r7a: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
+        "GRANT SELECT ON nova_meta.t TO nova_meta_web;\n"  # rebrand-r7a: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
+        "-- nova_metadata and x_nova_meta stay\n"  # rebrand-r7a: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
+        "SELECT 'nova_meta_' || 'task';\n"  # rebrand-r7a: keep, rebrand-r8a: keep, rebrand-r8: keep
     )
     (tmp_path / "0001_first.sql").write_text(body)
     (tmp_path / "rollback").mkdir()
     (tmp_path / "rollback" / "0001_first.sql").write_text(
-        "DROP TABLE nova_meta.t;\n"  # rebrand-r7a: keep
+        "DROP TABLE nova_meta.t;\n"  # rebrand-r7a: keep, rebrand-r8a: keep, rebrand-r8: keep
     )
     [migration] = load_migrations(tmp_path)
     assert migration.checksum == hashlib.sha256(body.encode()).hexdigest()
     assert migration.statement == (
         "CREATE TABLE lakespace_meta.t (id int);\n"
         "GRANT SELECT ON lakespace_meta.t TO lakespace_meta_web;\n"
-        "-- nova_metadata and x_nova_meta stay\n"  # rebrand-r7a: keep
+        "-- nova_metadata and x_nova_meta stay\n"  # rebrand-r7a: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
         "SELECT 'lakespace_meta_' || 'task';\n"
     )
     assert load_reversal(migration, tmp_path) == "DROP TABLE lakespace_meta.t;\n"

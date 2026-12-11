@@ -294,17 +294,23 @@ async def test_a_version_publishes_only_with_its_verified_artifact(ml, fields):
 async def test_the_sweep_abandons_reservations_but_cannot_publish(ml):
     reservation = await reserve(ml)
     with pytest.raises(MetadataIntegrityViolation):
-        async with ml.transaction("maintenance", name="nova-maintenance", service=True) as (_, c):
+        async with ml.transaction("maintenance", name="lakespace-maintenance", service=True) as (
+            _,
+            c,
+        ):
             await c.execute("UPDATE lakespace_meta.ml_model_versions SET status='READY',"
                             "failure_reason=NULL")
-    async with ml.transaction("maintenance", name="nova-maintenance", service=True) as (repo, _):
+    async with ml.transaction("maintenance", name="lakespace-maintenance", service=True) as (
+        repo,
+        _,
+    ):
         assert await repo.abort_version(reservation["model_id"], 1) is True
     with pytest.raises(MetadataConflict):
         await publish(ml, reservation)
     actions = await ml.admin("SELECT action,user_name FROM lakespace_meta.audit_log "
                              "WHERE metadata_table='ml_model_versions' ORDER BY event_time")
     assert [(a["action"], a["user_name"]) for a in actions] == [
-        ("RESERVE", "ml-owner"), ("ABANDON", "nova-maintenance")]
+        ("RESERVE", "ml-owner"), ("ABANDON", "lakespace-maintenance")]
 
 
 async def test_model_changes_need_the_next_revision_and_keep_identity(ml):
@@ -387,7 +393,7 @@ async def test_ephemeral_descriptors_stay_in_their_scope_and_expire(ml):
         async with ml.transaction("query") as (repo, _):
             await repo.put_ephemeral(run_id="r1", scope_key="scope-b", fingerprint="f",
                                      descriptor_json="{}", expires_epoch=now + 60)
-    sweep = {"name": "nova-maintenance", "service": True}
+    sweep = {"name": "lakespace-maintenance", "service": True}
     async with ml.transaction("maintenance", **sweep) as (repo, conn):
         assert [row["run_id"] for row in await repo.expired_ephemeral()] == ["r2"]
         await conn.execute("DELETE FROM lakespace_meta.ml_ephemeral_runs")  # live rows survive
@@ -523,7 +529,10 @@ async def test_import_keeps_legacy_rows_only_under_maintenance(ml):
         # An imported running job has no live lease: it can only be interrupted.
         assert await repo.finish_job("legacy-job", "succeeded", generation=1) is False
     # An imported published version is provenance: the sweep cannot abandon it.
-    async with ml.transaction("maintenance", name="nova-maintenance", service=True) as (repo, _):
+    async with ml.transaction("maintenance", name="lakespace-maintenance", service=True) as (
+        repo,
+        _,
+    ):
         assert await repo.abort_version("legacy-a", 3) is False
     async with ml.transaction("proxy", read_only=True) as (repo, _):
         legacy = await repo.resolve_alias("old", owner_name="__legacy__", database_name=None)

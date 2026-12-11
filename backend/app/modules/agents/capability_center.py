@@ -227,7 +227,7 @@ async def connector_catalog(user: dict) -> ConnectorCatalog:
 
 
 #: The only owner whose connectors exist: registered by an active ACCOUNTADMIN.
-INTERNAL_CONNECTOR_OWNER = "__nova__"
+INTERNAL_CONNECTOR_OWNER = "__lakespace__"
 
 
 async def memory_page(user: dict, role: str, *, offset: int, limit: int) -> MemoryPage:

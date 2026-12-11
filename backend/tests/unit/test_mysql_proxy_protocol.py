@@ -187,7 +187,7 @@ class TestHandshakeResponseParsing:
     def _response(
         *,
         capabilities: int,
-        username: bytes = b"nova_admin",
+        username: bytes = b"lakespace_admin",
         auth_response: bytes = b"",
         database: bytes | None = None,
         plugin: bytes | None = None,
@@ -229,7 +229,7 @@ class TestHandshakeResponseParsing:
                 plugin=b"mysql_native_password",
             )
         )
-        assert response.username == "nova_admin"
+        assert response.username == "lakespace_admin"
         assert response.auth_response == b"x" * 20
         assert response.auth_plugin == "mysql_native_password"
         assert response.database is None
@@ -242,11 +242,11 @@ class TestHandshakeResponseParsing:
                 | p.CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA
                 | p.CLIENT_PLUGIN_AUTH,
                 auth_response=b"y" * 20,
-                database=b"NOVA_DEMO",
+                database=b"LAKESPACE_DEMO",
                 plugin=b"mysql_native_password",
             )
         )
-        assert response.database == "NOVA_DEMO"
+        assert response.database == "LAKESPACE_DEMO"
         assert response.auth_response == b"y" * 20
 
     def test_database_is_absent_without_the_capability(self):
@@ -312,7 +312,7 @@ class TestHandshakeResponseParsing:
 
     def test_old_role_attribute_is_refused_and_names_its_replacement(self):
         with pytest.raises(p.ProtocolError, match="lakespace_role"):
-            self._with_attrs({"nova_role": "ANALYST"})  # rebrand-r1a: keep
+            self._with_attrs({"nova_role": "ANALYST"})  # rebrand-r1a: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
 
     def test_without_protocol_41_is_refused(self):
         payload = struct.pack("<IIB", 0, 16 * 1024 * 1024, 45) + b"\x00" * 23

@@ -26,7 +26,7 @@ def build(destination: Path, *, openssl_prefix: Path | None = None) -> None:
         raise ValueError("OpenSSL prefix must be an existing directory")
     configure = "--with-openssl" if openssl_prefix is None else f"--with-openssl={openssl_prefix}"
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
-    with tempfile.TemporaryDirectory(prefix="nova-pooler-source-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="lakespace-pooler-source-") as temporary:
         with urllib.request.urlopen(URL, timeout=30) as response:
             archive = response.read(8 * 1024 * 1024 + 1)
         if len(archive) > 8 * 1024 * 1024 or hashlib.sha256(archive).hexdigest() != SHA256:

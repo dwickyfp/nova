@@ -86,7 +86,7 @@ describe("starter template worksheets", () => {
     for (const template of starterTemplates.filter(
       (item) => item.id !== "query-stage",
     )) {
-      expect(template.sql).toMatch(/NOVA_(DEMO|CATALOG|ANALYTICS)\./);
+      expect(template.sql).toMatch(/LAKESPACE_(DEMO|CATALOG|ANALYTICS)\./);
       expect(template.sql).not.toMatch(
         /your_table|source_table|target_table|text_column/,
       );

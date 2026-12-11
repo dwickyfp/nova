@@ -57,7 +57,7 @@ async def compatibility_cases(target: Target, database: str, stages: list[dict])
             None,
         ),
         # The engine's own error number reaches the client, as with a direct connection.
-        ("missing_table", "SELECT * FROM nova_sql_absent_table; SELECT 2;", "", "ERROR 5502"),
+        ("missing_table", "SELECT * FROM lakespace_sql_absent_table; SELECT 2;", "", "ERROR 5502"),
     ]
     if stages:
         checks.append(

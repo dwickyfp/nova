@@ -3366,7 +3366,7 @@ export function WorkspacesPage() {
     <QueryErrorView
       result={failedResult}
       role={sessionRole}
-      queryId={failedResult.engine_query_ids?.[0] ?? failedResult.nova_execution_id ?? null}
+      queryId={failedResult.engine_query_ids?.[0] ?? failedResult.lakespace_execution_id ?? null}
       problem={problem}
       suggestion={columnSuggestion.suggestion}
       table={columnSuggestion.table}
@@ -3511,7 +3511,7 @@ export function WorkspacesPage() {
         <QueryErrorView
           result={failed}
           role={sessionRole}
-          queryId={failed.engine_query_ids?.[0] ?? failed.nova_execution_id ?? null}
+          queryId={failed.engine_query_ids?.[0] ?? failed.lakespace_execution_id ?? null}
           problem={resultProblem(failed)}
           suggestion={null}
           table={null}
@@ -5003,7 +5003,7 @@ function QueryDetails({
   const database = result.context_database
     ? `${result.context_database}${result.context_schema ? `.${result.context_schema}` : ""}`
     : null;
-  const queryId = result.engine_query_ids?.[0] ?? result.nova_execution_id ?? executionId;
+  const queryId = result.engine_query_ids?.[0] ?? result.lakespace_execution_id ?? executionId;
   const started = startedAt
     ? `${new Date(startedAt).toDateString() === new Date().toDateString() ? "Today" : new Date(startedAt).toLocaleDateString()} ${new Date(startedAt).toLocaleTimeString([], { hour12: false })}`
     : null;

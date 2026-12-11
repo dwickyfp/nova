@@ -3,7 +3,7 @@
 Scheduled runs use a dedicated account with restricted
 StarRocks ``IMPERSONATE`` grants. These providers remain for callers that
 already hold an owner's password. The Credential-Invisible invariant forbids
-storing either password in ``NOVA_SYSTEM``.
+storing either password in ``LAKESPACE_SYSTEM``.
 
 The rule this module enforces: a credential is resolved **at execution time,
 in memory, and discarded when the connection closes**. It is never written to

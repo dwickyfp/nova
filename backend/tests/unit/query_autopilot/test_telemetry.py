@@ -140,7 +140,7 @@ async def test_process_collector_binds_service_identity_and_preserves_user_scope
 
 
 _CORRELATION_SQL = (
-    "SELECT LAST_QUERY_ID() AS nova_engine_query_id, "
+    "SELECT LAST_QUERY_ID() AS lakespace_engine_query_id, "
     "CATALOG() AS lakespace_catalog, DATABASE() AS lakespace_database"
 )
 

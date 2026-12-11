@@ -14,7 +14,7 @@ FILES = {
         {"id": "f2", "name": "orders", "path": "/orders", "entry_type": "folder"},
         {"id": "f3", "name": "churn.ipynb", "path": "/churn.ipynb", "entry_type": "file"},
     ],
-    "nova_admin": [
+    "lakespace_admin": [
         {"id": "f9", "name": "payroll_orders_review.sql", "path": "/payroll_orders_review.sql",
          "entry_type": "file"},
     ],

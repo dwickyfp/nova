@@ -150,14 +150,14 @@ DROP ROW ACCESS POLICY region_policy;
 
 Tags are key-value metadata on catalogs, databases, tables, views,
 materialized views, and columns. They are stored in
-`NOVA_SYSTEM.CONFIG_OBJECT_TAGS` keyed by the object's securable id, so a tag
+`LAKESPACE_SYSTEM.CONFIG_OBJECT_TAGS` keyed by the object's securable id, so a tag
 survives a rename-free drop and shows the object as dropped. Business
 descriptions, owners, and column classifications sit beside them in
 `CATALOG_ANNOTATIONS`. The current behaviour, permissions, audit, and API are
 in [Catalog Explorer: Business metadata, search, and lineage](03-catalog-explorer.md#business-metadata-search-and-lineage).
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_OBJECT_TAGS (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_OBJECT_TAGS (
     securable_id   VARCHAR(64) NOT NULL,   -- CATALOG_SECURABLES.id
     tag_key        VARCHAR(128) NOT NULL,  -- pii, team, cost_center
     tag_value      VARCHAR(512),
@@ -179,11 +179,11 @@ enforcement.
 
 ## Data Lineage
 
-Table-to-table lineage is harvested from `NOVA_SYSTEM.AUDIT_LOG`: successful
+Table-to-table lineage is harvested from `LAKESPACE_SYSTEM.AUDIT_LOG`: successful
 `INSERT ... SELECT`, `CREATE TABLE ... AS SELECT`, `CREATE VIEW`, and
 `CREATE MATERIALIZED VIEW` statements run through LakeSpace are parsed with the SQL
 frontend parser (`backend/app/sql_frontend/analysis/lineage.py`) and stored
-per pair of securable ids in `NOVA_SYSTEM.CATALOG_LINEAGE`. A caller sees an
+per pair of securable ids in `LAKESPACE_SYSTEM.CATALOG_LINEAGE`. A caller sees an
 edge only when both relations are visible to their active role. Column-level
 lineage, stage loads (`LINEAGE_LOAD_HISTORY`), and the graph view below are not
 built yet.

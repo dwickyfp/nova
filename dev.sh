@@ -331,7 +331,7 @@ for workload in PROCESS_WORKLOADS:
 user = settings.WORKER_IMPERSONATION_USER
 password = settings.WORKER_IMPERSONATION_PASSWORD
 role = settings.WORKER_IMPERSONATION_ROLE
-valid = bool(user and password and user.lower() not in {"root", "nova_admin"})
+valid = bool(user and password and user.lower() not in {"root", "lakespace_admin"})
 raise SystemExit(0 if valid and role else 1)
 PY
 ); then

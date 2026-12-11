@@ -18,7 +18,7 @@
 Source discovery, dry-run, planning, preflight, and execution are
 implemented. The operator first enters the source address and optional secret reference,
 then selects one or more databases returned by that source. The API persists
-job state in `NOVA_SYSTEM`; `lakespace-worker` performs source reads and target
+job state in `LAKESPACE_SYSTEM`; `lakespace-worker` performs source reads and target
 mutations. Execution is always available; each job still requires omission
 acknowledgement and an explicit confirmation phrase.
 
@@ -57,7 +57,7 @@ rejected (`422`) and if it is unknown the request returns `404`; the local engin
 is never used as a silent fallback.
 
 The backend validates and submits a batch. The worker claims its job from
-`NOVA_SYSTEM.CONFIG_MIGRATION_JOBS`, checks the originating session and active
+`LAKESPACE_SYSTEM.CONFIG_MIGRATION_JOBS`, checks the originating session and active
 security context in Redis, then handles the selected databases in order. A
 database can fail while others report their own outcomes; the job can finish
 `succeeded`, `partial`, `failed`, or `interrupted`. Poll `GET /jobs/{id}` after
@@ -105,11 +105,11 @@ the only surface that carries `REFRESH`, `PARTITION BY` and `PROPERTIES`.
 ## Credential security
 
 The invariant is AGENTS.md §2: credentials never appear in an API response, log,
-`NOVA_SYSTEM`, audit row, exception message, or frontend state.
+`LAKESPACE_SYSTEM`, audit row, exception message, or frontend state.
 
 - **A source is addressed by host/port/username plus an optional secret
   *reference*.**
-  `NOVA_SYSTEM.CONFIG_MIGRATION_SOURCES` has no password column; the password is
+  `LAKESPACE_SYSTEM.CONFIG_MIGRATION_SOURCES` has no password column; the password is
   fetched from the configured secret provider at call time
   (`app.modules.migration.source`) and lives in memory only. A broken reference
   fails closed and never falls back to another principal. The frontend never
@@ -210,7 +210,7 @@ worker:
    route still requires its target database name.
 
 The HTTP process performs no source enumeration, DDL, export, or import during
-execution. `lakespace-worker` claims a durable job from `NOVA_SYSTEM`, resolves the
+execution. `lakespace-worker` claims a durable job from `LAKESPACE_SYSTEM`, resolves the
 originating session from Redis, and runs under that user's active role. The job
 record contains request options and progress, never a password or encrypted
 password. If the session disappears or its security context changes before
@@ -282,7 +282,7 @@ Behaviour:
   `CREATE TASK` has no such form on StarRocks 4.1.4 and needs review before a
   re-run.
 - **Audited** — queue, execute, and terminal job outcomes write
-  `NOVA_SYSTEM.AUDIT_LOG` rows.
+  `LAKESPACE_SYSTEM.AUDIT_LOG` rows.
 - **Nothing is retargeted at execute time from client input** — the plan is
   recomputed from the source, so a stale client plan cannot be applied.
 
@@ -299,7 +299,7 @@ backend/app/modules/migration/
 ├── data_mover.py   # Pure data-copy SQL builders + copy plan (no I/O)
 ├── source.py       # Resolve a registered source into a real connection
 ├── engine.py       # starrocks-cluster-sync adapter (status only)
-├── repository.py   # Source metadata reads + NOVA_SYSTEM registry
+├── repository.py   # Source metadata reads + LAKESPACE_SYSTEM registry
 ├── jobs.py         # Durable job state + short-lived session link
 ├── job_worker.py   # Job claim and worker-side operation dispatch
 ├── service.py      # Orchestration + credential filtering + audit

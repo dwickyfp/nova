@@ -34,7 +34,7 @@ def _view(*, status: str = "ACTIVE", visibility: str = "PUBLIC") -> dict:
         "id": "view-1",
         "name": "lakespace_sales",
         "owner_name": "owner",
-        "database_name": "NOVA_DEMO",
+        "database_name": "LAKESPACE_DEMO",
         "active_version": 1,
         "status": status,
         "visibility": visibility,
@@ -98,7 +98,7 @@ async def test_source_probe_uses_caller_role_and_fails_closed(monkeypatch):
         AsyncMock(return_value={"object_access": ["SELECT"]}),
     )
     monkeypatch.setattr(module.query_service, "execute", probe)
-    definition = {"datasets": [{"source": "NOVA_DEMO.orders"}]}
+    definition = {"datasets": [{"source": "LAKESPACE_DEMO.orders"}]}
     assert await SemanticViewService._source_access(definition, _user())
     assert probe.await_args.kwargs["role"] == "ANALYST"
     assert probe.await_args.kwargs["username"] == "reader"
@@ -302,7 +302,7 @@ async def test_verified_query_save_creates_new_draft_without_mutating_active(mon
             SemanticViewVerifiedQueryCreate(
                 question="Remove data",
                 semantic_plan=plan.as_dict(),
-                verified_sql="DELETE FROM NOVA_DEMO.orders",
+                verified_sql="DELETE FROM LAKESPACE_DEMO.orders",
             ),
             _user("owner"),
         )

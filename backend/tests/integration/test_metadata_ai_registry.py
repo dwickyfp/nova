@@ -412,8 +412,8 @@ async def test_runtime_projection_refuses_user_and_noncanonical_service_actors(r
     await create(registry)
     denied = [
         ADMIN, READER, service_actor("other"),
-        SecurityContext("nova-ai", "ACCOUNTADMIN", principal_type="SERVICE"),
-        SecurityContext("nova-ai", "NOVA_WORKER"),
+        SecurityContext("lakespace-ai", "ACCOUNTADMIN", principal_type="SERVICE"),
+        SecurityContext("lakespace-ai", "LAKESPACE_WORKER"),
     ]
     for actor in denied:
         with pytest.raises(MetadataPermissionDenied):

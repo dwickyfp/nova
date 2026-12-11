@@ -43,7 +43,7 @@ def test_only_delegating_roles_require_impersonation(role, monkeypatch):
 
 
 @pytest.mark.parametrize("role", ["task", "automation"])
-@pytest.mark.parametrize("username", ["root", "ROOT", "nova_admin"])
+@pytest.mark.parametrize("username", ["root", "ROOT", "lakespace_admin"])
 def test_delegation_rejects_privileged_account(role, username, monkeypatch):
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_USER", username)
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_PASSWORD", "test-only")

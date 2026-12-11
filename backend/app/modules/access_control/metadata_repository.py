@@ -1,6 +1,6 @@
 """LakeSpace's access-control configuration in PostgreSQL.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of
 :class:`AccessControlService` (role projections, managed policy state, data
 scope assignments) and of ``business_policy.py``, switched in at the
 all-domain cutover. These rows record what LakeSpace asked the earlier policy service and
@@ -58,10 +58,10 @@ class AccessControlMetadataRepository:
         if administer and not roles.is_security_admin(self.actor.active_role):
             raise MetadataPermissionDenied()
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version)),
         )

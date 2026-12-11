@@ -5,7 +5,7 @@ Two kinds of callers use this repository:
 * a person's statement (``CREATE``/``ALTER``/``DROP``/``SHOW PIPE``) through the
   web or query login, as their own actor. Forced RLS shows and changes only the
   pipes of their active role (administrators see every pipe);
-* the task worker, as the ``nova-pipes`` SERVICE actor, which claims one pipe
+* the task worker, as the ``lakespace-pipes`` SERVICE actor, which claims one pipe
   with a fenced lease and records what it stages and loads.
 
 A property or state change names the revision it read (compare-and-swap). A
@@ -52,9 +52,9 @@ class PipeRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Pipe metadata requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role),
         )
         row = await cursor.fetchone()

@@ -30,18 +30,18 @@ async def test_info_reports_proxy_port_and_request_host(monkeypatch):
     monkeypatch.setattr(settings, "PROXY_PUBLIC_HOST", "")
     monkeypatch.setattr(settings, "PROXY_PORT", 4406)
 
-    result = await system_router.get_info(_request("nova.example.com:8000"), user={})
+    result = await system_router.get_info(_request("lakespace.example.com:8000"), user={})
 
-    assert result["proxy"] == {"enabled": True, "host": "nova.example.com", "port": 4406}
+    assert result["proxy"] == {"enabled": True, "host": "lakespace.example.com", "port": 4406}
 
 
 async def test_info_public_host_overrides_request_host(monkeypatch):
-    monkeypatch.setattr(settings, "PROXY_PUBLIC_HOST", "db.nova.io")
+    monkeypatch.setattr(settings, "PROXY_PUBLIC_HOST", "db.lakespace.io")
     monkeypatch.setattr(settings, "PROXY_PORT", 4406)
 
-    result = await system_router.get_info(_request("nova.example.com"), user={})
+    result = await system_router.get_info(_request("lakespace.example.com"), user={})
 
-    assert result["proxy"]["host"] == "db.nova.io"
+    assert result["proxy"]["host"] == "db.lakespace.io"
 
 
 async def test_info_never_returns_credentials(monkeypatch):

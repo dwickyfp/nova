@@ -122,7 +122,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   or `account`). Two identical grants at once store one row.
 - **Callers.** No login has a grant on the tables. The policy reader
   (`lakespace-policy` on the `lakespace_meta_engine` login) and administrators call
-  `policy_store_privileges()`. The ownership actor (`nova-object-ownership`)
+  `policy_store_privileges()`. The ownership actor (`lakespace-object-ownership`)
   calls `retire_object_privileges`.
 - **User role grants.** `lakespace_user_roles.role_name` references `lakespace_roles`,
   so a user is granted only a role the store has. The migration creates no
@@ -158,7 +158,7 @@ a user is refused, and the static configuration has no user privileges.
   store revision and writes a `GRANT_IMPERSONATION` or
   `REVOKE_IMPERSONATION` audit record in the same transaction.
 - `policy_store_impersonations()` lists every grant with the store revision,
-  for administrators and the policy reader (`nova-policy` on the
+  for administrators and the policy reader (`lakespace-policy` on the
   `lakespace_meta_engine` login).
 - The grant names one role exactly: it is not inherited through the role
   hierarchy, and `ALL` on a user does not exist.
@@ -280,7 +280,7 @@ grants, authentication and default roles. A LakeSpace user has exactly one
 default role, which is added to their roles, and no host, connection limit or
 StarRocks session properties: a request that sets those is refused rather
 than ignored. An update is one transaction. A new user and a reset password
-must change the password at the next sign-in. The `root` and `nova_admin`
+must change the password at the next sign-in. The `root` and `lakespace_admin`
 guards stay. The store keeps one unlocked `accountadmin` holder.
 
 Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
@@ -309,7 +309,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 ## Callers and logins
 
 - **Ownership service and reconciler:** the engine's ownership service and
-  reconciler act as the SERVICE actor `nova-object-ownership` through the
+  reconciler act as the SERVICE actor `lakespace-object-ownership` through the
   `lakespace_meta_engine` login.
   - That actor alone may call `grant_ownership_if_unowned` and
     `retire_ownership`.
@@ -343,7 +343,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - `lakespace_gateway::policy_store::PgOwnership` is the PostgreSQL client. Each
   call is one transaction under the metadata transaction protocol: the
   server's logging must keep statements private, the actor is the SERVICE
-  `nova-object-ownership`, the shared deployment lock is held, and the
+  `lakespace-object-ownership`, the shared deployment lock is held, and the
   deployment state must carry the configured epoch and schema version 66
   or later; writes wait while the store is in maintenance. It connects with
   verified TLS (`sslmode=verify-full`). A commit with an unknown outcome is
@@ -395,7 +395,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   able to activate the pipe's role. Grants too old to answer fail the
   statement (`LAKESPACE_STORAGE_UNAVAILABLE`).
 - **Impersonation.** `lakespace_gateway::policy_store::PgImpersonations`
-  reads `policy_store_impersonations()` as the policy reader `nova-policy`,
+  reads `policy_store_impersonations()` as the policy reader `lakespace-policy`,
   under the same transaction protocol, and needs schema version 70 or later.
   A sign-in cannot wait on PostgreSQL, so `lakespace_gateway::impersonation`
   keeps a snapshot that a background task reads at start and every 5
@@ -423,7 +423,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   the catalog stack with in-memory stores.
 - **Privileges for DDL.** With `policy_store` and an object catalog,
   `lakespace_gateway::policy_store::PgPrivileges` reads `policy_store_roles()`
-  and `policy_store_privileges()` as `nova-policy` in one transaction (schema
+  and `policy_store_privileges()` as `lakespace-policy` in one transaction (schema
   version 69 or later); both lists must carry the same store revision, or the
   read is refused and the next one is taken. `lakespace_gateway::store_grants`
   keeps the result as a snapshot on the same terms as impersonation: read at
@@ -585,7 +585,7 @@ app's maintenance process.
   audit rows, with the same actor checks, for the store's object types
   (`engine_object`, `lakespace_role`, `lakespace_privilege`, `lakespace_impersonation`,
   `lakespace_data_policy`) only. 0080 revokes the rest from `lakespace_meta_maintenance`. The
-  actors are unchanged: `nova-object-ownership`, `nova-policy` and the
+  actors are unchanged: `lakespace-object-ownership`, `lakespace-policy` and the
   signed-in USER. Reverse with
   `rollback/0080_policy_store_engine_login.sql` (`--revert 80`), which gives
   them back to the maintenance login. Tests:

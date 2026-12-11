@@ -25,11 +25,15 @@ METADATA_SCHEMA = "lakespace_meta"
 #: Migrations keep their bytes and checksums; they are applied with this name
 #: read as ``METADATA_SCHEMA``, and the bootstrap and migrator rename an
 #: existing deployment's roles and schema before anything else runs.
-LEGACY_SCHEMA = "nova_meta"  # rebrand-r7a: keep, rebrand-r8b: keep (applied migrations)
-#: ``LEGACY_SCHEMA`` as a whole name or role prefix, not ``nova_metadata``.  # rebrand-r8b: keep
+LEGACY_SCHEMA = "nova_meta"  # rebrand-r7a: keep, rebrand-r8b: keep, rebrand-r8: keep
+#: ``LEGACY_SCHEMA`` as a whole name or role prefix, not a longer name it starts.
 #: The migrator uses the same expression in PostgreSQL to rewrite stored SQL.
-LEGACY_NAME_PATTERN = r"\mnova_meta(?![a-z0-9])"  # rebrand-r7a: keep, rebrand-r8b: keep
-_LEGACY_NAME = re.compile(r"\bnova_meta(?![a-z0-9])")  # rebrand-r7a: keep, rebrand-r8b: keep
+LEGACY_NAME_PATTERN = (
+    r"\mnova_meta(?![a-z0-9])"  # rebrand-r7a: keep, rebrand-r8b: keep, rebrand-r8: keep
+)
+_LEGACY_NAME = re.compile(
+    r"\bnova_meta(?![a-z0-9])"  # rebrand-r7a: keep, rebrand-r8b: keep, rebrand-r8: keep
+)
 
 
 def metadata_database() -> str:

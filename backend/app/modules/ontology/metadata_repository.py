@@ -1,6 +1,6 @@
 """Business ontology revisions in the caller's PostgreSQL transaction.
 
-It replaced the ``NOVA_SYSTEM`` revision repository (now retired) at the
+It replaced the ``LAKESPACE_SYSTEM`` revision repository (now retired) at the
 all-domain cutover and keeps that repository's model and method shapes:
 
 * every change is a new immutable ``(id, revision)`` row and the newest
@@ -83,10 +83,10 @@ class OntologyMetadataRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Ontology metadata requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version)),
         )

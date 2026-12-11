@@ -13,7 +13,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
   status, headers: { 'Content-Type': 'application/json' },
 })
 const catalog = { catalogs: [
-  { name: 'lake', databases: ['sales', 'other', 'NOVA_SYSTEM', 'information_schema'] },
+  { name: 'lake', databases: ['sales', 'other', 'LAKESPACE_SYSTEM', 'information_schema'] },
   { name: 'partner', databases: ['records'] },
 ] }
 
@@ -48,7 +48,7 @@ describe('native source catalog picker', () => {
     await expect.element(screen.getByRole('button', { name: 'Dataset database' })).toBeEnabled()
     await screen.getByRole('button', { name: 'Dataset database' }).click()
     // Every catalog the role sees, as catalog.database, without system databases.
-    expect(document.body.textContent).not.toContain('NOVA_SYSTEM')
+    expect(document.body.textContent).not.toContain('LAKESPACE_SYSTEM')
     expect(document.body.textContent).not.toContain('information_schema')
     await expect.element(page.getByRole('button', { name: 'partner.records', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'lake.sales', exact: true }).click()

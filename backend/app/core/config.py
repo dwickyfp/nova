@@ -188,7 +188,7 @@ class Settings(BaseSettings):
     SCHEDULER_ENGINE_TIMEZONE: str = ""
 
     # --- Task orchestration: Redis Streams transport (lakespace-scheduler → workers) ---
-    # Redis is ephemeral transport only; NOVA_SYSTEM is the source of truth.
+    # Redis is ephemeral transport only; LAKESPACE_SYSTEM is the source of truth.
     TASK_STREAM_KEY: str = "lakespace:tasks:graph_runs"
     TASK_STREAM_GROUP: str = "lakespace-workers"
     TASK_STREAM_MAXLEN: int = 10000

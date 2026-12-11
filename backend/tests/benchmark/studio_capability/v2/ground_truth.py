@@ -30,7 +30,7 @@ from tests.benchmark.studio_capability.v2.expectation import Expectation
 from tests.benchmark.studio_capability.v2.grade import References
 
 DATA_FACTS_SQL = ("SELECT MIN(order_date) AS first_order, MAX(order_date) AS last_order, "
-                  "COUNT(*) AS orders FROM NOVA_DEMO.orders")
+                  "COUNT(*) AS orders FROM LAKESPACE_DEMO.orders")
 
 
 def reference_sqls(unit: Expectation) -> list[str]:

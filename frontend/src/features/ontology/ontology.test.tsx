@@ -73,7 +73,7 @@ function release(overrides: Partial<ReleaseSummary> = {}): ReleaseSummary {
     note: 'Pilot',
     published_at: '2026-11-06T00:00:00Z',
     created_at: '2026-11-06T00:00:00Z',
-    actor: { principal: 'nova_admin', active_role: 'ACCOUNTADMIN' },
+    actor: { principal: 'lakespace_admin', active_role: 'ACCOUNTADMIN' },
     member_counts: { concept: 1, representation: 1, domain: 1 },
     ...overrides,
   }
@@ -274,7 +274,7 @@ it('lets a steward approve a proposal and keeps the submitter from reviewing', a
 })
 
 it('publishes a prepared release and refuses one prepared before the current release', async () => {
-  signIn('nova_admin', 'ACCOUNTADMIN')
+  signIn('lakespace_admin', 'ACCOUNTADMIN')
   vi.spyOn(ontologyApi, 'currentRelease').mockResolvedValue({
     release: release(),
     previous_release_id: null,
@@ -311,7 +311,7 @@ it('shows releases read-only to a non-administrator', async () => {
 })
 
 it('creates a domain with steward and reader roles', async () => {
-  signIn('nova_admin', 'ACCOUNTADMIN')
+  signIn('lakespace_admin', 'ACCOUNTADMIN')
   const create = vi.spyOn(ontologyApi, 'createDomain').mockResolvedValue({ ...finance, id: 'dom_sales', qualified_path: 'Sales' })
   const screen = await mount(<DomainsTab />)
 
@@ -591,7 +591,7 @@ it('shows the joins found in the data, what LakeSpace decided and how honest its
       joins: {
         run_id: 'evn_j',
         at: '2026-11-08T00:00:00Z',
-        databases: ['NOVA_RETAIL_FIELD'],
+        databases: ['LAKESPACE_RETAIL_FIELD'],
         profiled_columns: 227,
         profile_seconds: 6.4,
         discover_seconds: 37.6,
@@ -642,7 +642,7 @@ it('keeps evaluation runs to ACCOUNTADMIN and lists them for an administrator', 
   expect(runs).not.toHaveBeenCalled()
   await cleanup()
 
-  signIn('nova_admin', 'ACCOUNTADMIN')
+  signIn('lakespace_admin', 'ACCOUNTADMIN')
   runs.mockResolvedValue([
     {
       id: 'evn_1',
@@ -659,7 +659,7 @@ it('keeps evaluation runs to ACCOUNTADMIN and lists them for an administrator', 
       error: null,
       created_at: '2026-11-08T00:00:00Z',
       updated_at: '2026-11-08T00:10:00Z',
-      actor: { principal: 'nova_admin' },
+      actor: { principal: 'lakespace_admin' },
     },
   ])
   const second = await mount(<EvaluationTab />)
@@ -668,7 +668,7 @@ it('keeps evaluation runs to ACCOUNTADMIN and lists them for an administrator', 
 })
 
 it('lists the joins found in the data with probability, decision and evidence', async () => {
-  signIn('nova_admin', 'ACCOUNTADMIN')
+  signIn('lakespace_admin', 'ACCOUNTADMIN')
   vi.spyOn(ontologyApi, 'evaluationRuns').mockResolvedValue([
     {
       id: 'evn_j',
@@ -685,7 +685,7 @@ it('lists the joins found in the data with probability, decision and evidence', 
       error: null,
       created_at: '2026-11-08T00:00:00Z',
       updated_at: '2026-11-08T00:10:00Z',
-      actor: { principal: 'nova_admin' },
+      actor: { principal: 'lakespace_admin' },
     },
   ])
   const join = (source: string, target: string, outcome: string, decision: string, probability: number) => ({
@@ -719,7 +719,7 @@ it('lists the joins found in the data with probability, decision and evidence', 
 })
 
 it('turns measured failures into steward proposals on request', async () => {
-  signIn('nova_admin', 'ACCOUNTADMIN')
+  signIn('lakespace_admin', 'ACCOUNTADMIN')
   vi.spyOn(ontologyApi, 'evaluationRuns').mockResolvedValue([])
   const learn = vi.spyOn(ontologyApi, 'learn').mockResolvedValue({
     proposals: [{ id: 'prp_1', title: 'Remove names the claim audit found misleading', changes: 2 }],
