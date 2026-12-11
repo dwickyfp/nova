@@ -42,7 +42,7 @@ NSQL-DDL-025	v1	pass	tests/it/sql_functions.rs	-
 NSQL-SHOW-001	v1	pass	gateway:binary.rs	-
 NSQL-SHOW-002	v1	pass	tests/it/discovery.rs	-
 NSQL-SHOW-003	v1	pass	tests/it/discovery.rs	-
-NSQL-SHOW-004	v1	pending	-	C-W2
+NSQL-SHOW-004	v1	pass	tests/it/discovery.rs	-
 NSQL-SHOW-005	v1	pass	gateway:binary.rs	-
 NSQL-SHOW-006	v1	pass	tests/it/frontend.rs	-
 NSQL-SHOW-007	v1	pass	tests/it/policy.rs	-
