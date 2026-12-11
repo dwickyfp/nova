@@ -21,6 +21,7 @@ serde_json = { workspace = true }
 tokio = { workspace = true, features = ["signal"] }
 log = { workspace = true }
 async-trait = { workspace = true }
+futures = { workspace = true }
 # The gateway's client of a cluster's scheduler.
 ballista = { workspace = true }
 

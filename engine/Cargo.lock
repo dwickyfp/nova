@@ -3495,6 +3495,7 @@ dependencies = [
  "ballista-executor",
  "ballista-scheduler",
  "datafusion",
+ "futures",
  "iceberg",
  "lakespace-iceberg",
  "lakespace-iceberg-write",

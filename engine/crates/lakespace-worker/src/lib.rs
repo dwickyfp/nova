@@ -404,11 +404,26 @@ impl lakespace_sql::plan::cluster::Cluster for ClusterClient {
         &self,
         plan: datafusion::logical_expr::LogicalPlan,
     ) -> datafusion::error::Result<datafusion::physical_plan::SendableRecordBatchStream> {
+        use futures::StreamExt;
+        // A distributed stream submits its job when first polled: wait for
+        // the first batch (or the end), so a cluster that cannot take the
+        // job refuses here, before any row reaches the client.
         let run = async {
             let ctx = self.context().await?;
-            datafusion::dataframe::DataFrame::new(ctx.state(), plan)
+            let mut stream = datafusion::dataframe::DataFrame::new(ctx.state(), plan)
                 .execute_stream()
-                .await
+                .await?;
+            let schema = stream.schema();
+            let first = match stream.next().await {
+                Some(Ok(batch)) => Some(batch),
+                Some(Err(e)) => return Err(e),
+                None => None,
+            };
+            let rest = futures::stream::iter(first.map(Ok)).chain(stream);
+            Ok(Box::pin(
+                datafusion::physical_plan::stream::RecordBatchStreamAdapter::new(schema, rest),
+            )
+                as datafusion::physical_plan::SendableRecordBatchStream)
         };
         match run.await {
             Ok(stream) => Ok(stream),
