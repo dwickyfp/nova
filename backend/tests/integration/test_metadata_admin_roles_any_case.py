@@ -17,7 +17,10 @@ import pytest
 from app.core.metadata_migrations import migrate, revert
 from app.core.metadata_schema import MIGRATION_DIRECTORY
 from app.modules.access_control.security_context import SecurityContext
-from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_bootstrap import (
+    bind_earlier_settings,
+    environment,  # noqa: F401
+)
 from tests.integration.test_metadata_policy_roles import person, store  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
@@ -72,6 +75,8 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
             # As MetadataDatabase binds it: the login is the service identity.
             await connection.execute(
                 "SELECT set_config('lakespace.service_identity', current_user, true)")
+            # The store at this migration predates 0131 and reads the earlier names.
+            await bind_earlier_settings(connection)
             cursor = await connection.execute(CHECKS)
             return dict(await cursor.fetchone())
 

@@ -72,7 +72,11 @@ from app.modules.viz.dataset_service import NativeDatasetService
 from app.modules.viz.document_service import NativeDocumentService
 from app.modules.viz.documents import VizDocumentRepository, canonical, document_identity
 from app.modules.workspaces.metadata_sharing import WorkspaceSharingRepository
-from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_bootstrap import (
+    SETTINGS_MIGRATION,
+    bind_earlier_settings,
+    environment,  # noqa: F401
+)
 from tests.integration.test_metadata_workspaces import session
 from tests.unit.test_native_viz_bindings import chart, dataset
 
@@ -107,6 +111,8 @@ class VizFixture:
         self.epoch = epoch
         self.workspace_id = workspace_id
         self.schema_version = schema_version or len(load_migrations())
+        # A schema before 0131 reads the actor settings under their earlier names.
+        self.earlier_settings = self.schema_version < SETTINGS_MIGRATION
 
     @asynccontextmanager
     async def transaction(
@@ -116,11 +122,11 @@ class VizFixture:
         database = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         await database.open(schema_version=self.schema_version, metadata_epoch=self.epoch)
         try:
-            async with (
-                database.transaction(SecurityContext.from_session(user)) as connection,
-                repository_type.bind(connection, user) as repository,
-            ):
-                yield repository, connection
+            async with database.transaction(SecurityContext.from_session(user)) as connection:
+                if self.earlier_settings:
+                    await bind_earlier_settings(connection)
+                async with repository_type.bind(connection, user) as repository:
+                    yield repository, connection
         finally:
             await database.close()
 

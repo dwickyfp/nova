@@ -42,6 +42,26 @@ from app.core.metadata_schema import LEGACY_SCHEMA, METADATA_SCHEMA
 
 pytestmark = pytest.mark.metadata_pg
 
+# Migration 0131 moved the actor settings from this namespace to lakespace.*.
+# A schema from before it reads them here, so a test that drives one binds both.
+EARLIER_SETTINGS = "nova"  # rebrand-r8f2: keep, rebrand-r8: keep
+SETTINGS_MIGRATION = 131
+ACTOR_SETTINGS = (
+    "principal", "active_role", "security_context_version", "principal_type",
+    "session_id", "request_id", "service_identity",
+)
+
+
+async def bind_earlier_settings(connection):
+    """Copy the lakespace.* actor settings this transaction has bound to the
+    namespace a schema before 0131 reads, for a test that drives an older schema."""
+    await connection.execute("SELECT " + ", ".join(
+        f"CASE WHEN current_setting('lakespace.{name}', true) IS NOT NULL THEN "
+        f"set_config('{EARLIER_SETTINGS}.{name}', current_setting('lakespace.{name}', true), true) "
+        "END"
+        for name in ACTOR_SETTINGS
+    ))
+
 
 @dataclass(repr=False)
 class Environment:
@@ -65,7 +85,8 @@ class Environment:
     async def actor_transaction(self, role, actor):
         """A transaction as login ``role`` with ``actor``'s context, without
         MetadataDatabase's admission check, which accepts only the schema of
-        the latest shipped migration. For tests that run an older schema."""
+        the latest shipped migration. For tests that run an older schema, so
+        the settings are bound under both namespaces (``bind_earlier_settings``)."""
         async with await psycopg.AsyncConnection.connect(
             self.role_config(role).dsn, row_factory=dict_row, prepare_threshold=None,
         ) as conn, conn.transaction():
@@ -78,6 +99,7 @@ class Environment:
                 (actor.principal, actor.active_role, str(actor.security_context_version),
                  actor.principal_type, actor.session_id or ""),
             )
+            await bind_earlier_settings(conn)
             yield conn
 
     @asynccontextmanager

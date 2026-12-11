@@ -46,7 +46,7 @@ async def test_an_upgrade_renames_the_persisted_names_and_reverts(environment, t
     async def guards():
         return await rows(
             "SELECT c.relname, c.relforcerowsecurity, "
-            "array_agg(t.tgname || ':' || t.tgenabled ORDER BY t.tgname) AS triggers "
+            "array_agg(t.tgname || ':' || t.tgenabled::text ORDER BY t.tgname) AS triggers "
             "FROM pg_class c LEFT JOIN pg_trigger t ON t.tgrelid=c.oid AND NOT t.tgisinternal "
             "WHERE c.relnamespace='lakespace_meta'::regnamespace AND c.relkind IN ('r','p') "
             "GROUP BY c.relname, c.relforcerowsecurity ORDER BY c.relname")
