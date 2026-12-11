@@ -326,7 +326,7 @@ export function RolesPage() {
             />
           </div>
         ) : (
-          <div className='relative flex max-h-[284px] flex-col gap-1.5 overflow-y-auto'>
+          <div className='relative flex flex-col gap-1.5'>
             {isFetching ? (
               <span role='status' className='sr-only'>
                 Refreshing roles

@@ -81,7 +81,7 @@ export function MonitoringQueries({
         title='Queries'
         description='Running queries, history, cost and Autopilot advice.'
         actions={
-          <Button variant='outline' size='sm' onClick={() => setOpen(true)}>
+          <Button variant='outline' onClick={() => setOpen(true)}>
             <MessageSquare />
             Ask Astro
           </Button>

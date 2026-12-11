@@ -158,7 +158,7 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
           <LakeEmpty
             icon={AlertCircle}
             title='Could not load variables'
-            description={variablesQuery.error?.message || 'The variables could not be read. Check the connection and retry.'}
+            description='Retry in a moment.'
             action={
               <Button variant='outline' onClick={() => void variablesQuery.refetch()}>
                 Retry

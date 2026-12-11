@@ -431,7 +431,7 @@ export function MonitoringQueryHistory({
                   variant='error'
                   icon={AlertCircle}
                   title='Could not load query history'
-                  description='The monitoring API did not respond. Check the connection and reload.'
+                  description='Retry in a moment.'
                   action={
                     <Button
                       variant='outline'

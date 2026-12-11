@@ -461,9 +461,13 @@ describe("AI Monitoring", () => {
     await expect
       .element(empty.getByText("No AI activity in this selection"))
       .toBeVisible();
+    // One empty state stands for the page: no zero cards or empty panels.
     await expect
       .element(empty.getByText("No activity", { exact: true }))
-      .toBeVisible();
+      .not.toBeInTheDocument();
+    await expect
+      .element(empty.getByRole("heading", { name: "Daily tokens" }))
+      .not.toBeInTheDocument();
   });
 
   it.each([

@@ -65,7 +65,7 @@ If you forgot your password, ask an administrator to reset it. See
 
 ## Sign out other Console sessions
 
-Under **Profile** > **Security**, **Signed-in sessions** lists your Console sign-ins and marks **This device**. Choose **Sign out** next to a session, or **Sign out of other sessions** to review the other devices together. Confirm to remove their saved sessions and stop their running Console queries. You stay signed in here. Direct SQL connections such as DBeaver must be closed in the SQL client until the gateway cutover.
+Under **Profile** > **Security**, **Signed-in sessions** lists your Console sign-ins and marks **This device**. Choose **Sign out** next to a session, or **Sign out of other sessions** to review the other devices together. Confirm to remove their saved sessions and stop their running Console queries. You stay signed in here. Close direct SQL connections, such as DBeaver, in the SQL client.
 
 ## See your account and connection details
 

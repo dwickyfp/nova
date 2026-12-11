@@ -286,25 +286,23 @@ function OverviewPanel({
       />
       <Panel title="Workload evidence" className="gap-3">
         <p className="text-ink-secondary">
-          Latency includes the LakeSpace query lifecycle. Engine time is available
-          only when a query profile supplies it. Regressions compare 30-minute
-          windows with up to 14 days of history. At least 100 historical
-          executions across three complete windows and 20 recent executions are
-          required.
+          Autopilot compares each query shape in 30-minute windows with up to 14
+          days of history. It needs 100 past runs and 20 recent runs before it
+          flags a slowdown.
         </p>
         <PropertyList
           keyWidth={180}
           items={[
             {
-              label: "Queued on this backend",
+              label: "Waiting to be saved",
               value: `${data.collection.queued.toLocaleString()} / ${data.collection.capacity.toLocaleString()}`,
             },
             {
-              label: "Persisted on this backend",
+              label: "Saved",
               value: data.collection.persisted.toLocaleString(),
             },
             {
-              label: "Dropped observations",
+              label: "Runs not recorded",
               value: data.collection.dropped.toLocaleString(),
             },
           ]}
@@ -317,9 +315,9 @@ function OverviewPanel({
         </div>
       </Panel>
       <p className="type-caption text-muted-foreground">
-        Replay requires an enrolled snapshot and explicit sample retention.
-        Samples expire after {data.policy.payload_hours} hours. Approvals and
-        outcomes remain in Activity.
+        Replaying a query needs a saved sample. Samples expire after{" "}
+        {data.policy.payload_hours} hours. Approvals and outcomes stay in
+        Activity.
       </p>
     </div>
   );

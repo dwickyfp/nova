@@ -101,7 +101,7 @@ function SecurityTab() {
     <div className="flex flex-col gap-3.5">
     <div className="flex w-full max-w-[640px] flex-col gap-3 rounded-xl border border-border bg-surface p-5 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <h2 className="type-body-medium text-foreground">Password</h2>
+        <h2 className="type-title-section text-foreground">Password</h2>
         <p className="type-caption text-muted-foreground">
           Checked by the database when you sign in.
         </p>

@@ -162,7 +162,7 @@ export function AccessHistoryTab() {
             description={
               search.trim()
                 ? "Clear the search to see every change."
-                : "Grants, roles, row filters and masks changed in this period appear here, whether made on this page or in SQL."
+                : "Changes to grants, row filters and masks in this period show here."
             }
           />
         ) : (

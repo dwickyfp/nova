@@ -115,5 +115,5 @@ it('confirms only other Console sessions and keeps the SQL client outside the re
   await screen.getByRole('button', { name: 'Sign out of other sessions' }).click()
   await screen.getByRole('button', { name: 'Sign out others' }).click()
   expect(post).toHaveBeenCalledWith('/auth/profile/sessions/revoke', { references: ['opaque-reference'] })
-  await expect.element(screen.getByText(/Direct SQL connections cannot be ended here/)).toBeVisible()
+  await expect.element(screen.getByText(/Close direct SQL connections in the SQL client/)).toBeVisible()
 })

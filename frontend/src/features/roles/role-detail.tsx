@@ -776,6 +776,8 @@ export function RoleDetailPage({ name }: { name: string }) {
               <Callout tone='info'>
                 A role holds every privilege of the roles nested in it. Manage each role’s own privileges on its Privileges tab.
               </Callout>
+              {/* A chain of one box says nothing: draw it only when roles nest. */}
+              {showEveryone || nestedRoles.length > 0 || parentRoles.length > 0 ? (
               <LakeCard
                 title='How the roles are nested'
                 description='Left to right. Each role is granted to the next one.'
@@ -842,6 +844,7 @@ export function RoleDetailPage({ name }: { name: string }) {
                   ))}
                 </ol>
               </LakeCard>
+              ) : null}
               <RoleTable
                 title={`Nested in ${name}`}
                 passLabel='Its own privileges'

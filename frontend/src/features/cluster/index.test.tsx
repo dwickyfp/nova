@@ -42,6 +42,9 @@ describe('RuntimeHealthPanel', () => {
     await expect.element(getByText('Scheduler', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('Workers', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('All healthy')).toBeInTheDocument()
+    // Healthy services read in plain words, not the service's internal message.
+    await expect.element(getByText('2 ready')).toBeInTheDocument()
+    await expect.element(getByText('Redis responded to PING.')).not.toBeInTheDocument()
   })
 
   it('makes unhealthy state prominent without inventing a count', async () => {

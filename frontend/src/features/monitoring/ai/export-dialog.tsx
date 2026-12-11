@@ -1,17 +1,20 @@
 import { useState, type ReactNode } from "react";
-import { Download, Info } from "lucide-react";
+import { Download } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  Callout,
+  IconTile,
+  Segmented,
+} from "@/features/monitoring/components/lake-kit";
+import { DialogTitleRow } from "@/features/monitoring/components/lake-overlays";
 import {
   Select,
   SelectContent,
@@ -78,24 +81,18 @@ export function UsageExportDialog({
     >
       <DialogTrigger asChild>
         {trigger ?? (
-          <Button variant="outline" size="sm">
+          <Button variant="outline">
             <Download />
             Export
           </Button>
         )}
       </DialogTrigger>
       <DialogContent className="sm:max-w-[480px]">
-        <DialogHeader className="flex-row items-start gap-3 text-left">
-          <span className="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg">
-            <Download size={18} />
-          </span>
-          <div className="flex min-w-0 flex-col gap-1">
-            <DialogTitle>Export token use</DialogTitle>
-            <DialogDescription>
-              A file of token counts. Prompts and answers are never included.
-            </DialogDescription>
-          </div>
-        </DialogHeader>
+        <DialogTitleRow
+          tile={<IconTile icon={Download} tone="lake" />}
+          title="Export token use"
+          description="A file of token counts. Prompts and answers are never included."
+        />
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1.5 type-caption text-muted-foreground">
             Period
@@ -133,7 +130,7 @@ export function UsageExportDialog({
             Break down by
           </legend>
           {Object.entries(dimensions).map(([field, label]) => (
-            <label key={field} className="flex items-center gap-2 text-sm">
+            <label key={field} className="flex items-center gap-2 type-body">
               <Checkbox
                 checked={fields.includes(field)}
                 onCheckedChange={(on) =>
@@ -152,31 +149,27 @@ export function UsageExportDialog({
           <legend className="type-caption text-muted-foreground mb-2">
             Format
           </legend>
-          <div className="inline-flex gap-1 rounded-lg border p-1">
-            {["csv", "json", "parquet"].map((item) => (
-              <Button
-                key={item}
-                size="sm"
-                variant={format === item ? "secondary" : "ghost"}
-                aria-pressed={format === item}
-                onClick={() => setFormat(item)}
-              >
-                {item === "parquet" ? "Parquet" : item.toUpperCase()}
-              </Button>
-            ))}
-          </div>
+          <Segmented
+            label="Format"
+            value={format}
+            onChange={setFormat}
+            items={[
+              { value: "csv", label: "CSV" },
+              { value: "json", label: "JSON" },
+              { value: "parquet", label: "Parquet" },
+            ]}
+          />
         </fieldset>
-        <p className="bg-status-info-bg flex gap-2 rounded-lg p-3 text-sm">
-          <Info className="text-status-info mt-0.5 size-4 shrink-0" />
+        <Callout tone="info">
           {days === String(data.days)
             ? `Based on ${number(data.total)} activities. `
             : ""}
           {fields.includes("person")
             ? "The file includes user names, so share it only with people who can see this page."
             : "The file contains aggregated token counts."}
-        </p>
+        </Callout>
         {error && (
-          <p role="alert" className="text-destructive text-sm">
+          <p role="alert" className="type-body text-destructive">
             {error}
           </p>
         )}

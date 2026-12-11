@@ -300,6 +300,12 @@ salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
 | Business Ontology · tampilan List: Published/Latest approved dan status Proposals (tidak digambar) | Tidak digambar | Segmented 26 (segmen 22) dengan jumlah, bukan baris tab kedua bergaris bawah | Dua baris tab bertumpuk terbaca sebagai navigasi ganda; RULES §9 memakai segmented filter untuk penyaring dengan jumlah |
 | Business Ontology · aksi tab Checks, Derived, Evaluation, Domains dan empty state Concepts (tidak digambar) | Tidak digambar | Suggest names, Propose to stewards, Compile now, Run with ontology, New domain dan Propose a concept Secondary; empty state Domains tanpa aksi kembar | New concept di header adalah satu-satunya Primary per tampilan (RULES §4) |
 | Business Ontology · Prepare a release dan Export as OSI di tab Releases (tidak digambar) | Tombol 26 | 28 (size lg) | Berdiri sejajar di samping field Release note 28; tombol 26 di sebelahnya terlihat turun |
+| Data Access · tombol Check di Check access (44a) | Primary 26 | Secondary 28 (size lg) | New rule di header tetap satu-satunya Primary (RULES §4); Check berdiri di baris field 28 sehingga sama tinggi |
+| Data Access · inspector aturan non-mask (44) | Tab Rule dan Preview | Tanpa strip tab bila hanya ada Rule; garis bawah header tetap | Satu tab yang tidak mengganti apa pun terbaca sebagai hiasan |
+| AI Monitoring · tanpa aktivitas (50) | Tidak digambar | Satu empty state; kartu angka 0 dan panel kosong tidak tampil; filter Source/Model/User di atas konten, select 26 | Lima empty state bertumpuk dan deretan kartu 0 terasa hasil generator; kontrol satu baris sama tinggi dengan tombol 26 |
+| Role detail · Nested roles tanpa nesting (43b) | Diagram rantai | Diagram tidak tampil bila hanya ada role ini | Rantai satu kotak tidak menjelaskan apa pun; tabel di bawahnya sudah menyatakan belum ada nesting |
+| Production Health · temuan Review di Readiness audit (54) | Callout per temuan | Satu kartu "Check these separately" berisi baris polos; Pass/Needs change/Blocked tetap callout | Sepuluh callout biru bertumpuk menenggelamkan temuan yang benar-benar perlu tindakan |
+| Cluster Monitor · baris layanan sehat (53) | Teks status dari layanan | Kalimat polos per layanan ("Ready for queries", "N ready"); pesan layanan hanya tampil saat tidak sehat | Pesan layanan menyebut internal (Redis, PING, leader lease) yang tidak boleh tampil di UI (RULES §11) |
 
 ---
 

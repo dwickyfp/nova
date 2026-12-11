@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronsUpDown,
   EyeOff,
-  Info,
   Plus,
   Rows3,
   ShieldCheck,
@@ -567,7 +566,7 @@ function AuthorizationStatus({
       {pending ? (
         <span
           className="type-caption text-muted-foreground tabular-nums"
-          title="Saved changes that are still reaching the gateway"
+          title="Saved changes that are not in effect yet"
         >
           {pending} {pending === 1 ? "change" : "changes"} syncing
         </span>
@@ -840,7 +839,7 @@ function NamedMaskEditor({definition, revision, roles}: {
       <h3 className="type-title-section">Preview as {previewRole}</h3>
       <PreviewTable {...preview.data.preview} rows={preview.data.preview.rows.slice(0, 2)} />
     </section>}
-    <Callout tone="info">Changes apply to new queries once the gateway picks them up.</Callout>
+    <Callout tone="info">Changes apply to new queries shortly after you save.</Callout>
   </div>;
 }
 
@@ -913,13 +912,18 @@ function RuleInspector({
           <X />
         </Button>
       </div>
-      <div className="flex h-8 shrink-0 items-end gap-[18px] border-b border-border px-4">
-        {(kind.kind === "mask" && examples ? ["Rule", "Preview"] : ["Rule"]).map(label =>
-          <button key={label} aria-pressed={preview === (label === "Preview")}
-            className={cn("flex h-8 items-center type-body", preview === (label === "Preview") && "border-b-2 border-ink type-body-medium")}
-            onClick={() => setPreview(label === "Preview")}>{label}</button>
-        )}
-      </div>
+      {/* A lone "Rule" tab switches nothing: the strip shows only with Preview. */}
+      {kind.kind === "mask" && examples ? (
+        <div className="flex h-8 shrink-0 items-end gap-[18px] border-b border-border px-4">
+          {["Rule", "Preview"].map(label =>
+            <button key={label} aria-pressed={preview === (label === "Preview")}
+              className={cn("flex h-8 items-center type-body", preview === (label === "Preview") && "border-b-2 border-ink type-body-medium")}
+              onClick={() => setPreview(label === "Preview")}>{label}</button>
+          )}
+        </div>
+      ) : (
+        <div className="shrink-0 border-b border-border" />
+      )}
       {preview && examples ? <MaskComparison policy={policy} examples={examples} /> :
       policy.mask_definition && policy.metadata_revision ? <NamedMaskEditor
         key={policy.metadata_revision} definition={policy.mask_definition} revision={policy.metadata_revision} roles={roles} /> :
@@ -938,16 +942,10 @@ function RuleInspector({
               </div>
             ))}
         </dl>
-        <div className="flex gap-2 rounded-lg bg-status-info-bg px-3 py-2.5">
-          <Info
-            aria-hidden="true"
-            className="size-4 shrink-0 text-status-info"
-          />
-          <p className="type-body text-ink-secondary">
-            The gateway applies a rule to new queries once it picks it up. Every
-            change is recorded in Audit.
-          </p>
-        </div>
+        <Callout tone="info">
+          Changes apply to new queries shortly after you save. Every change is
+          recorded in Audit.
+        </Callout>
       </div>}
     </aside>
   );
@@ -1330,7 +1328,7 @@ export function AccessControlPage() {
     onSuccess: async (_, role) => {
       await refreshManagedState();
       closeRule();
-      toast.success(`Row filter saved for ${role}. It applies once the gateway picks it up.`);
+      toast.success(`Row filter saved for ${role}. New queries use it shortly.`);
     },
     onError: (error, role) =>
       toast.error(
@@ -1624,7 +1622,6 @@ export function AccessControlPage() {
               </TableCard>
             ) : filteredPolicies.length ? (
               <TableCard>
-                <div className="max-h-[192px] overflow-y-auto">
                 <PolicyTable
                   policies={filteredPolicies}
                   selected={selectedPolicy}
@@ -1632,7 +1629,6 @@ export function AccessControlPage() {
                     setSelectedRuleId(policy.id ?? policy.name)
                   }
                 />
-                </div>
               </TableCard>
             ) : (
               <div className="rounded-xl border border-border">
@@ -1645,7 +1641,7 @@ export function AccessControlPage() {
                   description={
                     policySearch || kindFilter !== "all"
                       ? "Try a different rule, role or table name."
-                      : "The gateway enforces the rules you save here. Start with one of the three kinds above."
+                      : "Start with one of the three kinds of rule above."
                   }
                 />
               </div>
@@ -1685,7 +1681,11 @@ export function AccessControlPage() {
                 onChange={setEffectiveTarget}
               />
               <div className="ms-auto">
+                {/* Secondary and 28 high: New rule is the page's one primary, and
+                    Check sits in a row of 28 px fields. */}
                 <Button
+                  variant="outline"
+                  size="lg"
                   disabled={
                     !effectivePrincipal ||
                     !effectiveRole ||
@@ -1718,7 +1718,7 @@ export function AccessControlPage() {
                 <LakeEmpty
                   icon={ShieldCheck}
                   title="Nothing checked yet"
-                  description="Pick a person, the role they use and a table, then check what they get."
+                  description="Choose a role or user and a table to see what they can read."
                 />
               </div>
             )}
@@ -1865,8 +1865,8 @@ export function AccessControlPage() {
           <DialogTitleRow
             title="New rule"
             description={ruleKind === "rows" && !perPerson
-              ? "This rule narrows each member’s existing scope once the gateway picks it up."
-              : "Applies to every query, agent and dashboard once the gateway picks it up."}
+              ? "This rule narrows what each member can already reach, shortly after you save."
+              : "Applies to every query, agent and dashboard shortly after you save."}
           />
           <RuleSteps step={ruleStep} />
           {ruleStep === 0 ? (

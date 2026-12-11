@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Copy,
   Download,
+  EyeOff,
   SearchX,
   Shield,
   ShieldCheck,
@@ -96,6 +97,10 @@ function buildQueryString(params: Record<string, string | number>) {
   return queryString.toString()
 }
 
+/** Sentence case for a title that starts with a lowercase event name. */
+function sentenceStart(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
 
 /** Time of day for today's events, otherwise the date and minute. */
 function eventClock(value: string) {
@@ -300,7 +305,7 @@ export function MonitoringAuditTrail() {
                 <LakeEmpty
                   icon={AlertCircle}
                   title='Could not load the audit trail'
-                  description='The monitoring API did not respond. Check the connection and retry.'
+                  description='Retry in a moment.'
                   action={
                     <Button variant='outline' onClick={() => void auditQuery.refetch()}>
                       Retry
@@ -445,7 +450,9 @@ export function AuditEventSheet({
                 <IconTile icon={Shield} tone={refused ? 'rose' : 'slate'} />
               }
               eyebrow={`Audit event · ${formatDateTime(event.event_time, { seconds: true })}`}
-              title={`${event.action || event.event_type} ${(event.result ?? statusLabel(event.status)).toLowerCase()}`}
+              title={sentenceStart(
+                `${event.action || event.event_type} ${(event.result ?? statusLabel(event.status)).toLowerCase()}`
+              )}
             />
             <div className='flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[18px] py-4'>
               {event.result === 'Refused' && (
@@ -482,12 +489,14 @@ export function AuditEventSheet({
                 <div className='flex flex-col gap-1.5'>
                   <h3 className='type-caption text-ink-secondary'>Statement</h3>
                   <SqlBox sql={event.sql_text} />
-                  <p className='type-caption text-muted-foreground'>Literals are hidden here</p>
+                  <p className='flex items-center gap-1.5 type-caption text-muted-foreground'>
+                    <EyeOff aria-hidden='true' className='size-3 shrink-0' />
+                    Literals and values are hidden in audit records.
+                  </p>
                 </div>
               ) : null}
               <h3 className="type-caption text-ink-secondary">Decision</h3>
               <PropertyList keyWidth={96} items={[
-                {label: 'Result', value: event.result ?? statusLabel(event.status)},
                 {label: 'Policy', value: event.ranger_policy_ids && event.ranger_policy_ids !== '[]' ? event.ranger_policy_ids : 'Not recorded'},
                 {label: 'Took', value: event.duration_ms != null ? formatDuration(event.duration_ms) : null},
               ]} />
