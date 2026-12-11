@@ -211,7 +211,7 @@ Final changed-file Ruff passed for all 34 Python files in the branch.
 
 ## Checkpoint 5c81c9fe: completed CI
 
-[Run 43004216101](https://github.com/dwickyfp/nova/actions/runs/43004216101)
+[Run 43004216101](https://github.com/dwickyfp/lakespace/actions/runs/43004216101)
 passed all eight jobs for `5c81c9fefc3e898c8206a2ee4d7290fd511dd474`.
 The downloaded integration report contains 217 passes, no failures and 24 skips.
 `test_lost_completion_after_commit_never_repeats_the_insert` passed against the
@@ -306,7 +306,7 @@ sanitized testcase report are in
 
 ## Subsequent CI and bounded Studio persistence
 
-CI run [43012324623](https://github.com/dwickyfp/nova/actions/runs/43012324623)
+CI run [43012324623](https://github.com/dwickyfp/lakespace/actions/runs/43012324623)
 completed successfully for `e1cb5f928a8f727a3fab8dcdc0f1ef698287f718`, including
 all eight jobs. Its downloaded real-engine report contains 217 passes, zero
 failures and 24 skips. This verifies the MCP/consent checkpoint above; the same
@@ -340,7 +340,7 @@ attempt failed before a tool call, and search recorded one storage interruption
 and one turn-budget timeout. Later success does not erase those failures or
 close R30. There is no medium-PoC capacity claim.
 
-CI run [43017536132](https://github.com/dwickyfp/nova/actions/runs/43017536132)
+CI run [43017536132](https://github.com/dwickyfp/lakespace/actions/runs/43017536132)
 subsequently passed all eight jobs on schema-installer commit
 `1e0f0626da1d732095030f05f99058aebceee7ae`. Downloaded artifacts confirm 31 PG
 passes without skips and 217 engine passes with 24 skips, zero failures/errors.
@@ -392,7 +392,7 @@ and [operator contract](PG_BOOTSTRAP.md) preserve exact scope and limitations.
 
 ## Studio checkpoint CI and lossless import preparation
 
-CI run [43023889831](https://github.com/dwickyfp/nova/actions/runs/43023889831)
+CI run [43023889831](https://github.com/dwickyfp/lakespace/actions/runs/43023889831)
 completed all eight jobs successfully for
 `d1c8b45d0c9c26831f632b52c65c1edb1ee2b51c`. Downloaded reports contain 31 PG
 passes without skips and 217 engine passes with 24 skips, no failures/errors.
@@ -439,13 +439,13 @@ do not install the production pooler/Compose, port a domain or perform cutover.
 
 ## Preference storage and CI infrastructure failure
 
-CI [43029919010](https://github.com/dwickyfp/nova/actions/runs/43029919010)
+CI [43029919010](https://github.com/dwickyfp/lakespace/actions/runs/43029919010)
 passed all eight jobs for `a7894247db84c9a9627b5c9a390a4c6636ef0d9a`.
 Downloaded reports contain 59 PG passes with no skips and 217 engine passes
 with 24 skips, no failures/errors. This supersedes the provisioning checkpoint's
 pending-CI statement; it does not prove the later import/pooling changes.
 
-The next run, [43036382504](https://github.com/dwickyfp/nova/actions/runs/43036382504),
+The next run, [43036382504](https://github.com/dwickyfp/lakespace/actions/runs/43036382504),
 failed to install OS dependencies for both PgBouncer and Playwright because the
 Ubuntu mirrors could not be resolved. Those jobs failed before their tests ran.
 They remain failed evidence, not passes or application-test results. The pooler
@@ -853,7 +853,7 @@ The application tree is
 `5442781494ba008256bcd7ab0f531aa922772f2ce48ec4538d079b95fc9d1ef8`.
 
 The preceding Stage checkpoint `08a91e0e` now has all eight CI jobs passing in
-[run 43114563960](https://github.com/dwickyfp/nova/actions/runs/43114563960).
+[run 43114563960](https://github.com/dwickyfp/lakespace/actions/runs/43114563960).
 Downloaded artifacts contain 486 PG cases without skips and 217 engine passes
 with 24 skips. [The CI record](../../reports/production-refactor/ci-08a91e0e.json)
 retains the skipped prerequisites. This does not certify patched-FE policy
@@ -910,7 +910,7 @@ remaining domain ports, runtime separation and cutover are still open. This
 checkpoint does not complete the production refactor or live-AI matrix.
 
 Parent replay commit `02195d19` has now completed all eight CI jobs successfully
-in [run 43120815742](https://github.com/dwickyfp/nova/actions/runs/43120815742).
+in [run 43120815742](https://github.com/dwickyfp/lakespace/actions/runs/43120815742).
 Downloaded artifacts contain 486 PG passes without skips, 217 engine passes and
 24 engine skips. The skip IDs/reasons match the previous run. The PG log scan
 contains 77 lines and no credential canary or encrypted envelope. The

@@ -2,15 +2,15 @@
 
 ## Remaining work on main
 
-Phases R0 to R7 have landed. The final guard (R8) is active and blocking: `.github/scripts/rebrand_guard.py` counts every old-name line outside the allowlist, per area, and each count may only go down until it reaches zero. Phase R8 is done when every area is at zero; R9 follows it.
+Phases R0 to R7 have landed. The final guard (R8) is active and blocking: `.github/scripts/rebrand_guard.py` counts every old-name line outside the allowlist, per area, and each count may only go down until it reaches zero. Phase R8 is done when every area is at zero. R9, the repository rename, landed on 11 December 2026.
 
-On 11 December 2026 the guard counted, on `main` with the docs pass of that day: backend 542, docker 19, docs 599, engine 3, frontend 12, other 43 and 10 tracked paths. What is left, by owner:
+On 11 December 2026, after #768 merged, the guard counted on `main`: backend 0, docker 0, docs 540, engine 0, frontend 0, other 10 and 2 tracked paths. What is left, by owner:
 
 | Work | Where | Owner and state |
 | --- | --- | --- |
-| R8f2, R8e part 2 and the StarRocks-era names | backend, docker, engine, the backend's tests, root files | #768. After it the backend, docker and engine counts are 0. |
-| Docs that #768 also edits | about 690 lines, mostly `docs/architecture/production-refactor/` (inventory, ownership CSVs, reviews) and StarRocks-era guides | A docs pass after #768 merges. Most are records: rename what describes current behaviour, keep the rest with a reason (allowlist or `rebrand-r8: keep`). |
-| Frontend | 12 lines: an HTML attribute that only contains the letters, and test expectations of StarRocks-era names | #768 (the token for the attribute) and its follow-up for the test. |
+| R8f2, R8e part 2 and the StarRocks-era names | backend, docker, engine, the backend's tests, root files | Done in #768. |
+| Docs | 540 lines, mostly `docs/architecture/production-refactor/` (inventory, ownership CSVs, reviews) and StarRocks-era guides | Next: a docs pass. Most are records: rename what describes current behaviour, keep the rest with a reason (allowlist or `rebrand-r8: keep`). |
+| Frontend | none left outside the allowlist | Done in #768. |
 | The design package | Done in the repo copy (`docs/design/lakespace/AGENTS.md`, `RULES.md` and `source/**`) | These are copies of the owner's FigCraft folder, which `source/handoff.py` writes. The owner makes the same edits in FigCraft before the next handoff, so it does not bring the old names back. |
 | Persona spelling | none left outside the allowlist | Done in R4. |
 
@@ -18,9 +18,9 @@ Run `python3 .github/scripts/rebrand_guard.py` from the repository root for the 
 
 ## R9: repository rename
 
-The owner renames the repository on GitHub after R8. What it touches:
+Done on 11 December 2026: the repository is `dwickyfp/lakespace`. The guard now counts the old repository name like the names of any other finished phase. What the rename touched:
 
-- **Links.** About 40 links to the repository URL stay in dated docs, reports and research. GitHub redirects them, as long as no new repository takes the old name. The allowlist entry for the URL is removed in R9; rewrite current docs to the new URL then, and leave dated records as they are.
+- **Links.** Every link to the repository URL, dated records included, now names `dwickyfp/lakespace`. GitHub would redirect the old URL only until a new repository took the old name, so the records point at the new name directly; the pull requests and runs they cite are the same. The allowlist entry for the URL is removed.
 - **Clones and remotes.** Each clone points its remotes at the new URL (`git remote set-url`). GitHub also redirects fetch and push, so nothing breaks on the day. Existing worktrees keep their paths.
 - **CI.** No workflow reads the repository name, and no image is published under it, so CI needs no change.
 - **Images and packages.** Compose images, services and the Python and Rust packages are already named `lakespace`. The dev Compose project is named `docker` and production `lakespace`, so renaming the checkout folder changes no volume name.
@@ -42,6 +42,6 @@ The owner renames the repository on GitHub after R8. What it touches:
 | R6e–R6g | Engineering docs prose landed in #537 and #545. Review residual engineering guides, paths and repository skills separately from frontend content. |
 | R7 | Physical PostgreSQL schemas, roles, RLS settings, Polaris identities, bucket contents and retirement of legacy databases belong to the W5 window. Verify object checksums, grants and restore drills there. |
 | R8 | Switch the guard to blocking after R1–R6. Review incidental word matches and retained identifiers before activation. |
-| R9 | Owner schedules the repository rename after R8. Existing worktrees retain their paths. See R9 above. |
+| R9 | Done 11 December 2026: the owner renamed the repository to `dwickyfp/lakespace`. Existing worktrees retain their paths. See R9 above. |
 
 The roadmap originally measured `51d55624`. Later decisions in the landed PRs govern volume preservation, dashboard identities and the one-release compatibility paths. The [guard phase registry](../../.github/rebrand-guard/phases.toml) records enforceable patterns. Open phase entries remain inactive until their implementation and validation land.

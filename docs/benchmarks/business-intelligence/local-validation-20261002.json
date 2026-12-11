@@ -868,7 +868,7 @@
   "previous_implementation_hash": "7270b457b5125001cf2d9b1a4e51ef3e823134fd1102e39eedb34894d540c3bf",
   "remote_baseline_ci": {
     "commit": "a96ce2f938ed47e70acbef0048a6a5f29732ba1f",
-    "run_url": "https://github.com/dwickyfp/nova/actions/runs/36699303720",
+    "run_url": "https://github.com/dwickyfp/lakespace/actions/runs/36699303720",
     "conclusion": "failure",
     "passed_jobs": [
       "Backend static",

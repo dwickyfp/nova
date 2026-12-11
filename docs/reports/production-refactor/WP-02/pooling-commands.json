@@ -190,7 +190,7 @@
   "ci": {
     "result": "FAIL",
     "commit": "60e859d8b93f95131e4616bc8d204fa18af75177",
-    "run_url": "https://github.com/dwickyfp/nova/actions/runs/43036382504",
+    "run_url": "https://github.com/dwickyfp/lakespace/actions/runs/43036382504",
     "jobs_succeeded": 6,
     "jobs_failed": 2,
     "engine": {

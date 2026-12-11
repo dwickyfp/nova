@@ -1,6 +1,6 @@
 # Analytical SQL decisions for the native engine
 
-Item 45, reviewed December 2, 2026 against [origin/main at f8b2c3e5](https://github.com/dwickyfp/nova/tree/f8b2c3e58e9fdb47e5e761a85e587de08f3eee04).
+Item 45, reviewed December 2, 2026 against [origin/main at f8b2c3e5](https://github.com/dwickyfp/lakespace/tree/f8b2c3e58e9fdb47e5e761a85e587de08f3eee04).
 The [delivery backlog](../production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#native-sql-dialect-delivery-order) owns priority and sequencing.
 “Implemented” below means the Rust workspace contains the code and cited test.
 The examples are proposed acceptance cases based on code and test inspection. This review ran no SQL.
@@ -21,12 +21,12 @@ reference defines the behavior in its own SQL dialect.
 
 Keep ADR-002's Snowflake-inspired grammar, lowercase folding of unquoted
 identifiers, exact quoted names and one canonical spelling. The
-[grammar](grammar/query.md), [registry at the reviewed SHA](https://github.com/dwickyfp/nova/blob/f8b2c3e58e9fdb47e5e761a85e587de08f3eee04/engine/crates/lakespace-sql/conformance/registry.tsv)
+[grammar](grammar/query.md), [registry at the reviewed SHA](https://github.com/dwickyfp/lakespace/blob/f8b2c3e58e9fdb47e5e761a85e587de08f3eee04/engine/crates/lakespace-sql/conformance/registry.tsv)
 and [planner tests](../../../engine/crates/lakespace-sql/tests/it/planner.rs) distinguish the accepted contract from each vendor's defaults.
 
 | Decision | LakeSpace acceptance |
 |---|---|
-| Adopt window filtering. NSQL-QRY-001 passes for a window in the predicate and for a projected alias. | Given `rev(id,n)` with rows (4,1), (4,3), (6,2), `SELECT id,n FROM rev QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY n DESC)=1 ORDER BY id` yields (4,3), (6,2). A role that can see only n≤2 gets (4,1), (6,2). The filter and mask feed the window. [PR #450](https://github.com/dwickyfp/nova/pull/450) covers ranking masked values after a role switch. |
+| Adopt window filtering. NSQL-QRY-001 passes for a window in the predicate and for a projected alias. | Given `rev(id,n)` with rows (4,1), (4,3), (6,2), `SELECT id,n FROM rev QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY n DESC)=1 ORDER BY id` yields (4,3), (6,2). A role that can see only n≤2 gets (4,1), (6,2). The filter and mask feed the window. [PR #450](https://github.com/dwickyfp/lakespace/pull/450) covers ranking masked values after a role switch. |
 | Adapt tolerant casts. Snowflake restricts the input to strings and limits targets. Databricks distinguishes invalid type pairs from bad values. Google's `SAFE_CAST` still rejects statically impossible casts. [Snowflake](https://docs.snowflake.com/en/sql-reference/functions/try_cast), [Databricks](https://docs.databricks.com/aws/en/sql/language-manual/functions/try_cast), [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/conversion_functions#safe_cast) | NSQL-EXPR-002/003 pass. `SELECT TRY_CAST('17' AS INT), TRY_CAST('x' AS INT), TRY_CAST(70000 AS SMALLINT)` yields (17,NULL,NULL). `SELECT TRY_CAST(raw AS INT) FROM feed` must propagate `LAKESPACE_PERMISSION_DENIED` for denied access or `LAKESPACE_STORAGE_UNAVAILABLE` for an unreadable backing file. Preserve type checking and the canonical `TRY_CAST` hint for `SAFE_CAST`. [Policy test](../../../engine/crates/lakespace-sql/tests/it/policy.rs), [storage test](../../../engine/crates/lakespace-sql/tests/it/try_cast_errors.rs) |
 | Adapt nested expansion. NSQL-QRY-010/011 cover lateral and table forms. LakeSpace lowers them to projection and unnest. | Give `events(id,v)` the VARIANT arrays (4,[8,9]), (6,[]) and (7,[null]). `SELECT id,f.index,TO_JSON(f.value) FROM events,LATERAL FLATTEN(INPUT=>v,OUTER=>TRUE) f ORDER BY id,f.index` yields (4,0,'8'), (4,1,'9'), (6,NULL,NULL), (7,0,'null'). Keep the parent ID. The outer fixture retains the empty array in `this`. Recheck with a masked input on two executors. The ADR records that `seq` restarts per executor task. Its statement-wide uniqueness target needs a cross-task test. [Lowering](../../../engine/crates/lakespace-sql/src/plan/flatten.rs), [distributed tests](../../../engine/crates/lakespace-sql/tests/it/distributed.rs), [ADR-002 §6](ADR-002-lakespace-sql-dialect.md#6-implementation-design) |
 | Retain name alignment and typed NULL padding (NSQL-QRY-005). Snowflake pads missing fields. GoogleSQL's full outer form pads, while its bare form requires equal name sets. Databricks SQL documents positional operators with equal arity. Defer strict schema checking as a separate design question. [Snowflake set operators](https://docs.snowflake.com/en/sql-reference/operators-query), [GoogleSQL set operations](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#by_name_or_corresponding), [Databricks set operators](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-setops) | `SELECT 4 AS id,7 AS qty UNION ALL BY NAME SELECT 9 AS qty,3 AS tax` produces columns (id,qty,tax) and rows (4,7,NULL), (NULL,9,3) in either order. Compare the same projection over governed sources locally and on two executors, including filtered rows, masked values and refusal on a denied branch. As a negative admission case, `SELECT 1 AS a INTERSECT ALL BY NAME SELECT 1 AS a` must fail before planning. The validator currently visits both inputs but ignores the quantifier. [Admission](../../../engine/crates/lakespace-sql/src/validate.rs) |
@@ -93,13 +93,13 @@ table with one insert of k=4 between retained snapshots 81 and 82,
 `SELECT k FROM prices CHANGES (MODE=>APPEND_ONLY) AT (SNAPSHOT=>81) END (SNAPSHOT=>82)`
 yields just 4. Repeating the read must preserve that range. For M5-007,
 compare refreshed rows to full recomputation at the same source snapshots
-before accepting each incremental operator. [Change reader](../../../engine/crates/lakespace-iceberg-write/src/changes.rs), [stream consumption #439](https://github.com/dwickyfp/nova/pull/439), [task graphs #447](https://github.com/dwickyfp/nova/pull/447), [M5 handoff](source/IMPLEMENTATION_HANDOFF.md)
+before accepting each incremental operator. [Change reader](../../../engine/crates/lakespace-iceberg-write/src/changes.rs), [stream consumption #439](https://github.com/dwickyfp/lakespace/pull/439), [task graphs #447](https://github.com/dwickyfp/lakespace/pull/447), [M5 handoff](source/IMPLEMENTATION_HANDOFF.md)
 
-At the review revision, [#448](https://github.com/dwickyfp/nova/pull/448) had
-merged quoted CTE binding and [#449](https://github.com/dwickyfp/nova/pull/449) had
-merged restore checks for stream cursors and sink receipts. Open [#450](https://github.com/dwickyfp/nova/pull/450)
-adds the role-aware window test, [#437](https://github.com/dwickyfp/nova/pull/437)
-covers column defaults on ALTER, and [#451](https://github.com/dwickyfp/nova/pull/451)
+At the review revision, [#448](https://github.com/dwickyfp/lakespace/pull/448) had
+merged quoted CTE binding and [#449](https://github.com/dwickyfp/lakespace/pull/449) had
+merged restore checks for stream cursors and sink receipts. Open [#450](https://github.com/dwickyfp/lakespace/pull/450)
+adds the role-aware window test, [#437](https://github.com/dwickyfp/lakespace/pull/437)
+covers column defaults on ALTER, and [#451](https://github.com/dwickyfp/lakespace/pull/451)
 adds a fenced full-refresh writer. That writer still needs SQL admission and
 governed gateway publication. A MERGE that inserts
 omitted columns still needs its own write-default test. Apply the

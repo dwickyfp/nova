@@ -401,8 +401,8 @@ completed local validation of this source; CI outcome is recorded separately.
 
 Checkpoint `01209dbbd58bf6690fb865169aa85244a6a9647b` was committed and pushed to
 `feat/production-control-plane`, with upstream configured. Existing draft
-[PR #225](https://github.com/dwickyfp/nova/pull/225) started
-[CI attempt 43271556288](https://github.com/dwickyfp/nova/actions/runs/43271556288).
+[PR #225](https://github.com/dwickyfp/lakespace/pull/225) started
+[CI attempt 43271556288](https://github.com/dwickyfp/lakespace/actions/runs/43271556288).
 Its PostgreSQL job failed collection with two errors because the test image did
 not package `docs/sql_docs/`, which the assistant skill imports. The follow-up
 includes that runtime input; it does not suppress collection or skip guards.
@@ -428,7 +428,7 @@ restart was used. Full development startup remains unverified until these
 prerequisites are implemented and the one-way cutover passes its checks.
 
 The follow-up `433f1c60c74c39a4d1b2dd80e6a5831ffa8d97c5` was also pushed. Its
-[CI attempt 43272753557](https://github.com/dwickyfp/nova/actions/runs/43272753557)
+[CI attempt 43272753557](https://github.com/dwickyfp/lakespace/actions/runs/43272753557)
 passed frontend, static checks, grammar, Superset and Notebook image jobs. The
 unit job reported 11,121 passes and three failures: the missing-secret tests
 assumed valid worker impersonation configuration from the developer's `.env`.

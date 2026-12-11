@@ -69,17 +69,17 @@
   },
   "github_actions": {
     "implementation_branch": "passed",
-    "baseline_main_run": "https://github.com/dwickyfp/nova/actions/runs/37508900726",
+    "baseline_main_run": "https://github.com/dwickyfp/lakespace/actions/runs/37508900726",
     "baseline_main_commit": "f46e4c9b2589a729afaeff9bf0d20438c49ebab8",
     "baseline_note": "Successful main CI is contextual evidence, not validation of this patch.",
-    "run_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134",
+    "run_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134",
     "head_revision": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
     "frontend": {
       "status": "passed",
       "tests": 1197,
       "test_files": 150,
       "seconds": 131.44,
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115434757156"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115434757156"
     },
     "backend_unit": {
       "status": "passed",
@@ -87,7 +87,7 @@
       "warnings": 8,
       "seconds": 448.12,
       "coverage_percent_rounded": 61,
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115434757314"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115434757314"
     },
     "agent_eval": {
       "status": "passed",
@@ -104,7 +104,7 @@
       "failures": 0,
       "errors": 0,
       "status": "passed",
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115438423602"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115438423602"
     },
     "all_five_jobs_passed": true,
     "evidence": "github-ci.json",
@@ -142,7 +142,7 @@
   "delivery": {
     "commit": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
     "branch": "feat/governed-ingestion-pipes",
-    "pull_request": "https://github.com/dwickyfp/nova/pull/184",
+    "pull_request": "https://github.com/dwickyfp/lakespace/pull/184",
     "draft": true,
     "local_required_check_exception": "Explicit user approval: Izinkan commit/push draft PR dan verifikasi CI",
     "fetch_before_commit_and_push": true,

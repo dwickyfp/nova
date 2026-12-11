@@ -303,6 +303,6 @@ names = ['(?i)nova|neva']
 
 [[phases]]
 id = "R9"
-done = false
+done = true
 scope = "Owner-controlled repository rename and new workspace paths, after the blocking guard."
 names = ['dwickyfp/nova\b']
