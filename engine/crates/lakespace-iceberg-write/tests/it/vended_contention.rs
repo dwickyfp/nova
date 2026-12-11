@@ -66,11 +66,16 @@ async fn vended_cache_contention() {
     }
     let run = uuid::Uuid::now_v7().simple().to_string();
     let mut tables = Vec::new();
-    for i in 0..TABLES {
+    // One more table, loaded before each timed many-table run, so the
+    // catalog connection and its token (made once per profile set, before
+    // any table's load) are not timed: they are serial on both sides and
+    // would pull the ratio towards 1 on a slow catalog.
+    for i in 0..=TABLES {
         let name = format!("contention_{run}_{i}");
         fresh_table(&writer, &name, FormatVersion::V3).await;
         tables.push(format!("{WRITE_NS}.{name}"));
     }
+    let warm = tables.pop().unwrap();
 
     let mut report = serde_json::Map::new();
     let (mut same_lat, mut same_wall, mut same_loads) = (vec![], vec![], vec![]);
@@ -85,15 +90,18 @@ async fn vended_cache_contention() {
         same_wall.push(wall);
         same_loads.push(p.vended_loads(LAKE).unwrap());
 
-        // Many tables at once, cold cache.
+        // Many tables at once, cold cache for them, catalog connected.
         let p = profiles(&stack, None);
+        p.table_io(LAKE, &warm).await.unwrap();
+        let before = p.vended_loads(LAKE).unwrap();
         let (lat, wall) = concurrent(&p, &tables).await;
         many_lat.extend(lat);
         many_wall.push(wall);
-        many_loads.push(p.vended_loads(LAKE).unwrap());
+        many_loads.push(p.vended_loads(LAKE).unwrap() - before);
 
-        // The same loads one after another, cold cache.
+        // The same loads one after another, the same way.
         let p = profiles(&stack, None);
+        p.table_io(LAKE, &warm).await.unwrap();
         let started = Instant::now();
         for t in &tables {
             p.table_io(LAKE, t).await.unwrap();
