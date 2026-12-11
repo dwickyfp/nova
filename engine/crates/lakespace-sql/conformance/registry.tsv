@@ -122,11 +122,11 @@ NSQL-DML-006	v1	pass	../lakespace-gateway/tests/it/binary/joined_change.rs	-
 NSQL-DML-007	v1	pass	../lakespace-gateway/tests/it/binary/joined_change.rs	-
 NSQL-DML-008	v1	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DML-009	v1	pass	../lakespace-gateway/tests/it/binary.rs	-
-NSQL-DML-010	v1	pending	-	B-W2
+NSQL-DML-010	v1	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DML-011	v1	pass	tests/it/frontend.rs	-
 NSQL-DML-012	v1	pass	tests/it/frontend.rs	-
 NSQL-DML-013	v1	pass	tests/it/linked.rs	-
-NSQL-DML-014	v1	pending	-	B-W2
+NSQL-DML-014	v1	pass	../lakespace-iceberg-write/tests/it/write_gate.rs	-
 NSQL-TXN-001	v1	pass	../lakespace-gateway/tests/it/binary/transactions.rs	-
 NSQL-TXN-002	v1	pass	../lakespace-gateway/tests/it/binary/transactions.rs	-
 NSQL-TXN-003	v1	pass	tests/it/session.rs	-

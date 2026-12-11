@@ -702,7 +702,9 @@ enum Statement {
 - Gaps in standard grammar are contributed upstream (Apache-2.0):
   `CREATE OR ALTER`, `EXECUTE TASK`, `ALTER TABLE ... SET/UNSET`,
   `MERGE ... ALL BY NAME`, `UNDROP`. Until a release contains them, LakeSpace
-  intercepts them. No local patch is carried.
+  intercepts them. No local patch is carried. `MERGE ... ALL BY NAME` reaches
+  the pinned upstream AST as its wildcard actions (`UPDATE SET *`,
+  `INSERT *`), which the LakeSpace parser refuses when written.
 
 Every node keeps its source span so errors report line and column.
 

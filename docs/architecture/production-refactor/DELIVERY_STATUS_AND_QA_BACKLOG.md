@@ -78,8 +78,10 @@ after a restart verifies the original intent and snapshot count.
 
 W4/W5 below is the proposed integration and verification window. The
 [conformance registry](../../../engine/crates/lakespace-sql/conformance/registry.tsv)
-tracks NSQL-DML-010 in B-W2. NSQL-DML-008/009 and NSQL-TT-004/008
-have Flight SQL and Iceberg snapshot evidence.
+records NSQL-DML-010 (`ALL BY NAME`, gateway catalog-stack test) and
+NSQL-DML-014 (v3 row lineage after UPDATE and MERGE, write gate with the
+Iceberg Java read-back) as passing on 12 December 2026. NSQL-DML-008/009 and
+NSQL-TT-004/008 have Flight SQL and Iceberg snapshot evidence.
 
 | Priority and integration window | Work and prerequisite | Delivery owner and exit |
 |---|---|---|

@@ -1,10 +1,13 @@
 //! The write correctness gate.
 //!
 //! LakeSpace's write actions (append, merge-on-read DELETE/UPDATE with v3 deletion
-//! vectors, copy-on-write DELETE/UPDATE, compaction, INSERT OVERWRITE) run on
-//! a v3 and a v2 table in Polaris. After every snapshot:
+//! vectors, copy-on-write DELETE/UPDATE, MERGE, compaction, INSERT OVERWRITE)
+//! run on a v3 and a v2 table in Polaris. After every snapshot:
 //! - LakeSpace's reader returns the rows a simple model predicts;
-//! - v3 row lineage follows the spec (kept, carried, or reassigned);
+//! - v3 row lineage follows the spec (kept, carried, or reassigned): an
+//!   updated row, also one a MERGE updates, keeps its `_row_id` and takes
+//!   the commit's sequence number; a row a MERGE inserts gets a new
+//!   `_row_id`; a row no statement touches keeps both (NSQL-DML-014);
 //! - Iceberg Java 1.12 re-parses the metadata, plans every snapshot, checks
 //!   summaries and DVs, returns identical rows and lineage, and commits its own
 //!   append on top of LakeSpace's last snapshot.
@@ -22,6 +25,7 @@ use iceberg_catalog_rest::RestCatalog;
 use lakespace_iceberg::catalog;
 use lakespace_iceberg_write::actions::{self, RowPredicate};
 use lakespace_iceberg_write::intent::TxnState;
+use lakespace_iceberg_write::merge::{self, MatchedClause, Merge, MergeUpdate, WhenMatched};
 use lakespace_iceberg_write::producer::{CONFLICT, Change};
 use lakespace_iceberg_write::rest::{Fault, FaultyPort};
 use lakespace_iceberg_write::txn::{CommitReport, Coordinator};
@@ -150,6 +154,31 @@ fn report_json(r: &CommitReport) -> Value {
     serde_json::json!({"snapshot_id": r.snapshot_id, "state": r.state, "attempts": r.attempts.len(), "orphans_removed": r.orphans_removed})
 }
 
+/// `orders` rows for `ids`.
+fn orders_of(ids: &[i64]) -> datafusion::arrow::record_batch::RecordBatch {
+    let parts: Vec<_> = ids.iter().map(|&i| orders(i..i + 1)).collect();
+    datafusion::arrow::compute::concat_batches(&orders(0..0).schema(), &parts).unwrap()
+}
+
+/// A MERGE on `id` with source rows `ids`, inserting the ones that match
+/// nothing.
+fn merge_on_id(ids: &[i64], when_matched: WhenMatched, merge_on_read: bool) -> Merge {
+    Merge {
+        on: vec!["id".into()],
+        source: vec![orders_of(ids)],
+        when_matched: Some(when_matched),
+        insert_not_matched: true,
+        insert_where: None,
+        merge_on_read,
+    }
+}
+
+/// `UPDATE` of matched rows: `qty + add`.
+fn add_qty(add: i32) -> MergeUpdate {
+    let update = set(None, add);
+    Arc::new(move |target, _source| update(target))
+}
+
 async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> CommitReport {
     let mut txn = c.begin(table, "append").await.unwrap();
     let files = c
@@ -177,8 +206,12 @@ async fn lakespace_writes_read_back_identically_in_iceberg_java() {
     let mut steps = Vec::new();
 
     // ---- v3: every action, lineage checked after each snapshot ----
-    let ident = fresh_table(&polaris, "actions_v3", FormatVersion::V3).await;
-    let t3 = format!("{WRITE_NS}.actions_v3");
+    // Each run writes tables of its own: a catalog that refuses purges
+    // keeps earlier runs' tables.
+    let run = uuid::Uuid::now_v7().simple();
+    let name = |table: &str| format!("{table}_{run}");
+    let ident = fresh_table(&polaris, &name("actions_v3"), FormatVersion::V3).await;
+    let t3 = format!("{WRITE_NS}.{}", name("actions_v3"));
     let mut m = Model {
         rows: BTreeMap::new(),
     };
@@ -274,6 +307,107 @@ async fn lakespace_writes_read_back_identically_in_iceberg_java() {
         }
     );
 
+    // MERGE (NSQL-DML-014): matched rows updated or deleted, the rest of the
+    // source inserted, one commit each, merge-on-read and copy-on-write.
+    let present = |m: &Model, ids: std::ops::Range<i64>| -> Vec<i64> {
+        ids.filter(|i| m.rows.contains_key(i)).collect()
+    };
+    let matched = present(&m, 1900..2000);
+    let inserted: Vec<i64> = (5000..5020).collect();
+    for i in &matched {
+        m.rows.get_mut(i).unwrap().1 += 500;
+    }
+    m.append(5000..5020);
+    let (updated_ids, new_ids) = (matched.clone(), inserted.clone());
+    step!(
+        "merge-mor (update + insert)",
+        merge::merge(
+            &c,
+            &t3,
+            merge_on_id(
+                &[matched, inserted].concat(),
+                WhenMatched::Update(add_qty(500)),
+                true
+            )
+        )
+        .await
+        .unwrap(),
+        |i| if updated_ids.contains(&i) {
+            Kind::Updated
+        } else if new_ids.contains(&i) {
+            Kind::New
+        } else {
+            Kind::Kept
+        }
+    );
+
+    let matched = present(&m, 1800..1850);
+    let inserted: Vec<i64> = (5100..5110).collect();
+    m.rows.retain(|i, _| !matched.contains(i));
+    m.append(5100..5110);
+    let new_ids = inserted.clone();
+    step!(
+        "merge-cow (delete + insert)",
+        merge::merge(
+            &c,
+            &t3,
+            merge_on_id(&[matched, inserted].concat(), WhenMatched::Delete, false)
+        )
+        .await
+        .unwrap(),
+        |i| if new_ids.contains(&i) {
+            Kind::New
+        } else {
+            Kind::Kept
+        }
+    );
+
+    // Ordered clauses: even ids are deleted, odd ids updated.
+    let matched = present(&m, 1700..1720);
+    let inserted: Vec<i64> = (5200..5205).collect();
+    m.rows.retain(|i, _| !(matched.contains(i) && i % 2 == 0));
+    for i in matched.iter().filter(|i| *i % 2 == 1) {
+        m.rows.get_mut(i).unwrap().1 += 1;
+    }
+    m.append(5200..5205);
+    let updated_ids: Vec<i64> = matched.iter().copied().filter(|i| i % 2 == 1).collect();
+    let new_ids = inserted.clone();
+    let choose: merge::MergeChoose = Arc::new(|_target, source| {
+        let id = source
+            .column_by_name("id")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::Int64Array>()
+            .unwrap();
+        Ok((0..source.num_rows())
+            .map(|r| Some(if id.value(r) % 2 == 0 { 0 } else { 1 }))
+            .collect())
+    });
+    step!(
+        "merge-mor (ordered clauses)",
+        merge::merge(
+            &c,
+            &t3,
+            merge_on_id(
+                &[matched, inserted].concat(),
+                WhenMatched::Clauses {
+                    choose,
+                    clauses: vec![MatchedClause::Delete, MatchedClause::Update(add_qty(1))],
+                },
+                true
+            )
+        )
+        .await
+        .unwrap(),
+        |i| if updated_ids.contains(&i) {
+            Kind::Updated
+        } else if new_ids.contains(&i) {
+            Kind::New
+        } else {
+            Kind::Kept
+        }
+    );
+
     step!("compact", actions::compact(&c, &t3).await.unwrap(), |_| {
         Kind::Kept
     });
@@ -281,12 +415,16 @@ async fn lakespace_writes_read_back_identically_in_iceberg_java() {
     step!(
         "append-after-compact",
         append(&c, &t3, 2000..2100).await,
-        |i| if i >= 2000 { Kind::New } else { Kind::Kept }
+        |i| if (2000..2100).contains(&i) {
+            Kind::New
+        } else {
+            Kind::Kept
+        }
     );
 
     // ---- v2: copy-on-write, compaction, INSERT OVERWRITE ----
-    fresh_table(&polaris, "actions_v2", FormatVersion::V2).await;
-    let t2 = format!("{WRITE_NS}.actions_v2");
+    fresh_table(&polaris, &name("actions_v2"), FormatVersion::V2).await;
+    let t2 = format!("{WRITE_NS}.{}", name("actions_v2"));
     let mut v2 = Model {
         rows: BTreeMap::new(),
     };
@@ -376,8 +514,8 @@ async fn lakespace_writes_read_back_identically_in_iceberg_java() {
     ));
 
     // ---- Concurrent writers ----
-    fresh_table(&polaris, "conflicts_v3", FormatVersion::V3).await;
-    let tc = format!("{WRITE_NS}.conflicts_v3");
+    fresh_table(&polaris, &name("conflicts_v3"), FormatVersion::V3).await;
+    let tc = format!("{WRITE_NS}.{}", name("conflicts_v3"));
     append(&c, &tc, 0..1000).await;
     let other = Arc::new(coordinator(
         &stack,

@@ -648,6 +648,8 @@ impl Validator<'_> {
                 }
                 match kind {
                     MergeInsertKind::Values(v) => self.values(v),
+                    // `INSERT ALL BY NAME`: the parser refuses a written `INSERT *`.
+                    MergeInsertKind::Wildcard if columns.is_empty() => Ok(()),
                     MergeInsertKind::Row | MergeInsertKind::Wildcard => {
                         Err(not_lakespace(span, "this MERGE INSERT form"))
                     }
@@ -664,7 +666,8 @@ impl Validator<'_> {
                 }
                 match kind {
                     MergeUpdateKind::Set(list) => list.iter().try_for_each(|a| self.assignment(a)),
-                    MergeUpdateKind::Wildcard => Err(not_lakespace(span, "UPDATE *")),
+                    // `UPDATE ALL BY NAME`: the parser refuses a written `UPDATE SET *`.
+                    MergeUpdateKind::Wildcard => Ok(()),
                 }
             }
             MergeAction::Delete { delete_token: _ } => Ok(()),

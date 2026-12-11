@@ -456,6 +456,7 @@ impl TableWrite for Store {
             data_type,
             nullable,
             has_default: false,
+            write_default: None,
             extension: Default::default(),
         };
         Ok(Some(vec![

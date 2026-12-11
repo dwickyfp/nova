@@ -67,6 +67,7 @@ features! {
     "query.match_recognize", P3, "MATCH_RECOGNIZE", None;
     // DML (dml.md)
     "dml.insert_multi_table", P2, "INSERT ALL / INSERT FIRST", Some("write one INSERT per table");
+    "dml.merge_by_name", V1, "MERGE ... ALL BY NAME", None;
     "dml.merge_not_matched_by_source", P2, "WHEN NOT MATCHED BY SOURCE", None;
     // Pipelines (pipelines.md)
     "pipeline.copy_into", V1, "COPY INTO", None;

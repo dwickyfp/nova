@@ -169,6 +169,18 @@ not_matched_action ::= INSERT [ '(' list(column_name) ')' ] VALUES '(' list(expr
 - `UPDATE ALL BY NAME` sets every target column that has a source column of the
   same name. `INSERT ALL BY NAME` inserts by name and uses defaults for the
   other columns. A source column without a target column is an error.
+- The served by-name forms: `UPDATE ALL BY NAME` assigns `c = source.c` for
+  every source column and keeps the other target columns.
+  `INSERT ALL BY NAME` writes each source column into the target column of
+  its name, without casts like the explicit `INSERT`, and gives every other
+  column its write default, or `NULL`; a `NOT NULL` column with neither, or a
+  write default the store cannot give as a value, fails before anything is
+  written. A source column without a target column fails with
+  `LAKESPACE_COLUMN_NOT_FOUND` before either action writes. The privileges are
+  those of the explicit form (`UPDATE` and `INSERT`). With
+  `INSERT ALL BY NAME`, every `ON` key pairs columns of the same name. The
+  upstream spellings `UPDATE SET *` and `INSERT *` are not LakeSpace SQL
+  (`LAKESPACE_SYNONYM_NOT_ALLOWED`).
 - In the served equality-key form, `UPDATE SET` values are scalar
   expressions over the matched target row and its source row (target
   columns, source columns, functions, `DEFAULT`), planned with the query

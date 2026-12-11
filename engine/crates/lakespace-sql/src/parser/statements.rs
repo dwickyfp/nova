@@ -104,7 +104,7 @@ fn parse_statement_inner(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
             p.parse_statement(),
             &tok,
         )?))),
-        "MERGE" => parse_merge(p),
+        "MERGE" => parse_merge(p, ctx),
         "CREATE" => parse_create(p, ctx),
         "ALTER" => parse_alter(p, ctx),
         "DROP" => parse_drop(p, ctx),
@@ -227,34 +227,28 @@ fn parse_insert(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
     )?)))
 }
 
-fn parse_merge(p: &mut Parser) -> Result<Statement> {
+fn parse_merge(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
     let tok = p.peek_token();
-    // `UPDATE ALL BY NAME` / `INSERT ALL BY NAME` are LakeSpace v1 forms the
-    // upstream parser cannot read; they are not implemented in this frontend yet.
-    let mut i = 0;
-    loop {
-        let t = p.peek_nth_token_ref(i);
-        if matches!(t.token, Token::EOF | Token::SemiColon) {
-            break;
-        }
-        if (is_word(t, "UPDATE") || is_word(t, "INSERT"))
-            && peek_nth_is(p, i + 1, "ALL")
-            && peek_nth_is(p, i + 2, "BY")
-        {
-            let at = p.peek_nth_token(i + 1);
-            return Err(LakeSpaceError::new(
-                ErrorCode::FeatureUnsupported,
-                "merge by name is not implemented yet",
+    let statement = upstream(p.parse_statement(), &tok)?;
+    // `UPDATE ALL BY NAME` / `INSERT ALL BY NAME` arrive as the upstream
+    // wildcard forms (see `rewrite_merge_by_name`).
+    if let sqlparser::ast::Statement::Merge(merge) = &statement
+        && merge.clauses.iter().any(|c| {
+            matches!(
+                &c.action,
+                sqlparser::ast::MergeAction::Update(sqlparser::ast::MergeUpdateExpr {
+                    kind: sqlparser::ast::MergeUpdateKind::Wildcard,
+                    ..
+                }) | sqlparser::ast::MergeAction::Insert(sqlparser::ast::MergeInsertExpr {
+                    kind: sqlparser::ast::MergeInsertKind::Wildcard,
+                    ..
+                })
             )
-            .with_feature("dml.merge_by_name")
-            .at(location(&at)));
-        }
-        i += 1;
+        })
+    {
+        ctx.use_feature("dml.merge_by_name", &tok)?;
     }
-    Ok(Statement::Dml(Box::new(upstream(
-        p.parse_statement(),
-        &tok,
-    )?)))
+    Ok(Statement::Dml(Box::new(statement)))
 }
 
 // ---------------------------------------------------------------------------

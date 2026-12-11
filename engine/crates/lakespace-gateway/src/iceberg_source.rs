@@ -1826,6 +1826,41 @@ fn literal(
     Ok(literal)
 }
 
+/// A column's Iceberg write default as a value of its Arrow type `to`, the
+/// inverse of [`literal`]; `None` for a default it cannot give as a value.
+fn default_value(
+    value: &iceberg::spec::Literal,
+    to: &arrow::datatypes::DataType,
+) -> Option<datafusion::common::ScalarValue> {
+    use arrow::datatypes::DataType as T;
+    use datafusion::common::ScalarValue as V;
+    use iceberg::spec::PrimitiveLiteral as P;
+    let value = match (value.as_primitive_literal()?, to) {
+        (P::Boolean(b), _) => V::Boolean(Some(b)),
+        (P::Int(n), T::Date32) => V::Date32(Some(n)),
+        (P::Int(n), _) => V::Int32(Some(n)),
+        (P::Long(n), T::Time64(arrow::datatypes::TimeUnit::Microsecond)) => {
+            V::Time64Microsecond(Some(n))
+        }
+        (P::Long(n), T::Timestamp(arrow::datatypes::TimeUnit::Microsecond, zone)) => {
+            V::TimestampMicrosecond(Some(n), zone.clone())
+        }
+        (P::Long(n), T::Timestamp(arrow::datatypes::TimeUnit::Nanosecond, zone)) => {
+            V::TimestampNanosecond(Some(n), zone.clone())
+        }
+        (P::Long(n), _) => V::Int64(Some(n)),
+        (P::Float(n), _) => V::Float32(Some(n.0)),
+        (P::Double(n), _) => V::Float64(Some(n.0)),
+        (P::Int128(n), T::Decimal128(p, s)) => V::Decimal128(Some(n), *p, *s),
+        (P::String(t), _) => V::Utf8(Some(t)),
+        (P::Binary(b), _) => V::Binary(Some(b)),
+        _ => return None,
+    };
+    // The value must take the column's type exactly (for example a SMALLINT
+    // stored as an Iceberg int).
+    value.cast_to(to).ok()
+}
+
 /// A new table `definition` named `name` in `ident`'s namespace, at a
 /// location of its own under the lake root named after `ident`: a table
 /// created under the name of a dropped one never shares its files, so the
@@ -3751,6 +3786,10 @@ impl IcebergDdl {
                     data_type: a.data_type().clone(),
                     nullable: !f.required,
                     has_default: f.write_default.is_some(),
+                    write_default: f
+                        .write_default
+                        .as_ref()
+                        .and_then(|d| default_value(d, a.data_type())),
                     extension: a
                         .metadata()
                         .iter()

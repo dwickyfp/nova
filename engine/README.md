@@ -193,7 +193,10 @@ in one JSON file, kept outside Git with the deployment's other files:
   needs unfiltered, unmasked read access to the target and the privilege for
   each action. The source table or query uses the caller's filters and masks.
   Qualify source and target key columns. Each updated or inserted value must
-  name a source column of the target type. Inserts supply every target column.
+  name a source column of the target type. Explicit inserts supply every
+  target column. `UPDATE ALL BY NAME` and `INSERT ALL BY NAME` bind source
+  columns to target columns by name; the insert gives the columns the source
+  does not name their write default or NULL (NSQL-DML-010).
   A target column must map to the same source column across the statement.
   The writer matches against the bound snapshot and commits the actions together.
   The Flight update count includes updated, deleted and inserted rows. A

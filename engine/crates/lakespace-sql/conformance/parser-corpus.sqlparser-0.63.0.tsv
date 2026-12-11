@@ -81,7 +81,7 @@ dml.insert_multi_first	ERR:sql parser error: Expected: SELECT, VALUES, or a subq
 dml.update_from	OK:Update	UPDATE t SET a = s.a FROM s WHERE t.id = s.id	9b03e5c0ec7961a4	OK:update
 dml.delete_using	OK:Delete	DELETE FROM t USING s WHERE t.id = s.id	cf3d6116ab613ade	OK:delete
 dml.merge	OK:Merge	MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.del THEN DELETE WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (id, a) VALUES (s.id, s.a)	db0487367a034863	OK:merge
-dml.merge_all_by_name	ERR:sql parser error: Expected: SET, found: ALL at Line: 1, Column: 62	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+dml.merge_all_by_name	ERR:sql parser error: Expected: SET, found: ALL at Line: 1, Column: 62	-	-	OK:merge
 tx.begin_name	ERR:sql parser error: Expected: end of statement, found: NAME at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 tx.start	OK:StartTransaction	START TRANSACTION	a452b50f480cefef	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 tx.commit	OK:Commit	COMMIT	da7d18ab30167d1b	OK:commit

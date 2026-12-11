@@ -123,9 +123,12 @@ row by row, using the `ON` condition. For each source row:
 - `WHEN MATCHED ... THEN DELETE` removes the matching target row;
 - `WHEN NOT MATCHED ... THEN INSERT ...` adds a new row.
 
-A statement can have one `WHEN MATCHED` clause and one `WHEN NOT MATCHED`
-clause. A condition on a clause (`WHEN MATCHED AND ...`) is not available
-yet: filter the source query instead, as below.
+A statement can have several `WHEN MATCHED` clauses, each with an optional
+condition (`WHEN MATCHED AND s.qty = 0 THEN DELETE`), and one
+`WHEN NOT MATCHED` clause, which may also have a condition. A matched row
+takes the first clause whose condition holds; a row no clause takes is left
+as it is. Inside `BEGIN ... COMMIT`, write the clauses without conditions
+and filter the source query instead, as below.
 
 Suppose `order_updates` holds changes to apply:
 
@@ -183,6 +186,44 @@ order_id  customer_id  order_date  amount  status
 - Each target row may match at most one source row; otherwise the statement
   fails and changes nothing. Remove duplicates from the source first.
 
+### Match columns by name
+
+When the source uses the target's column names, you do not have to list the
+columns. `UPDATE ALL BY NAME` and `INSERT ALL BY NAME` copy each source
+column into the target column with the same name, whatever order the columns
+are in.
+
+```sql
+CREATE TABLE stock (item_id BIGINT NOT NULL, qty INT, shelf VARCHAR(10));
+INSERT INTO stock VALUES (1, 5, 'A2'), (2, 0, 'B1');
+
+CREATE TABLE stock_counts (qty INT, item_id BIGINT NOT NULL);
+INSERT INTO stock_counts VALUES (12, 1), (3, 3);
+
+MERGE INTO stock AS t
+USING stock_counts AS s
+ON t.item_id = s.item_id
+WHEN MATCHED THEN UPDATE ALL BY NAME
+WHEN NOT MATCHED THEN INSERT ALL BY NAME;
+
+SELECT * FROM stock ORDER BY item_id;
+```
+
+```text
+item_id  qty  shelf
+1        12   A2
+2        0    B1
+3        3    NULL
+```
+
+- `UPDATE ALL BY NAME` changes the columns the source has and keeps the rest:
+  item 1 keeps its shelf.
+- `INSERT ALL BY NAME` fills the columns the source has. Every other column
+  gets its default value, or `NULL` if it has none.
+- Every source column needs a target column with the same name and type.
+  Otherwise the statement fails and changes nothing. Leave extra columns out
+  of the source query.
+
 ## Group changes in a transaction
 
 `BEGIN` starts a transaction: the changes after it are saved together at
@@ -215,6 +256,7 @@ COMMIT;
 | `LAKESPACE_DML_NONDETERMINISTIC` | A row matched more than one source row in an `UPDATE ... FROM` or `MERGE`. Nothing was changed. |
 | `LAKESPACE_SERIALIZATION_CONFLICT` | Another writer changed the table first. Run the statement or transaction again. |
 | `LAKESPACE_CONSTRAINT_VIOLATION` | A `NOT NULL` column got no value. Nothing was saved. |
+| `source column ... has no target column of that name` | A `MERGE` with `ALL BY NAME` read a column the target does not have. Leave it out of the source query. Nothing was changed. |
 | `LAKESPACE_VALUE_TOO_LONG` | A value is longer than its `VARCHAR(n)` column. Nothing was saved. |
 | `role ... does not hold UPDATE on table ...` | Your active role may not change this table. |
 
