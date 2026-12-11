@@ -35,7 +35,6 @@ from tests.unit._ontology import (
     definition,
     user,
 )
-from tests.unit.single_engine import starrocks_path
 
 
 class World:
@@ -563,7 +562,6 @@ def _renamed_time_dimension(*, column: str = "sale_date") -> dict:
     return value
 
 
-@starrocks_path
 async def test_a_renamed_dimension_keeps_the_binding_with_a_reason(world, monkeypatch):
     from app.modules.ontology import access
 
@@ -590,7 +588,6 @@ async def test_a_renamed_dimension_keeps_the_binding_with_a_reason(world, monkey
     assert (await refresh_view("sales_sv", actor, world.catalog, world.repository))["stale"] == 1
 
 
-@starrocks_path
 def test_meaning_resolves_names_but_not_computation():
     base = meaning_fingerprint(definition(), "revenue")
     assert base is not None

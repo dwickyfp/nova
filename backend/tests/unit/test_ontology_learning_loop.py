@@ -11,7 +11,6 @@ from app.modules.ontology.contracts import Actor, ConceptChange
 from app.modules.ontology.evaluation.contracts import EvalCase, EvalResult, EvalRun, Review
 from app.modules.ontology.learning import LearnRequest, _metric_proposal, _metric_words, learn
 from tests.unit._ontology import ADMIN
-from tests.unit.single_engine import starrocks_path
 from tests.unit.test_ontology_grounding import bind
 
 
@@ -132,7 +131,6 @@ def test_only_the_recorded_measure_term_is_learned():
     assert _metric_words(item, result) == ["item order"]
 
 
-@starrocks_path
 async def test_a_metric_formula_is_proposed_only_once_it_compiles_and_computes():
     from app.modules.agents.semantic.runtime import semantic_ir_to_definition
     from tests.unit.test_semantic_intelligence import sales_model
@@ -191,7 +189,6 @@ async def test_an_answer_of_false_counts_and_a_skipped_item_is_asked_again():
     assert calls == [["a", "b"], ["b"]]
 
 
-@starrocks_path
 async def test_a_refused_question_becomes_a_proven_metric_proposal(world):
     from app.modules.agents.semantic.runtime import semantic_ir_to_definition
     from tests.unit.test_semantic_intelligence import sales_model
