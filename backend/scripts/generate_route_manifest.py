@@ -38,9 +38,7 @@ SAMPLE_PARAMETER = "00000000-0000-4000-8000-000000000000"
 
 _PARAMETER = re.compile(r"\{[^}]+\}")
 _QUERY = re.compile(r"^/api/v1/(query|ml)(/|$)")
-_DATASET_READ = re.compile(
-    r"^/api/v1/viz/datasets/(inspect|[0-9a-fA-F-]{36}/(preview|query))/?$"
-)
+_DATASET_READ = re.compile(r"^/api/v1/viz/datasets/(inspect|[0-9a-fA-F-]{36}/(preview|query))/?$")
 _EXECUTION = re.compile(r"^/api/v1/(assistant|agents|intelligence/actions)(/|$)")
 
 

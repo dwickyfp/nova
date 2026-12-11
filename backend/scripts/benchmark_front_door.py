@@ -47,7 +47,7 @@ FRAMES = 32
 FRAME_INTERVAL = 0.005
 
 FIXTURE = textwrap.dedent(
-    f'''
+    f"""
     import asyncio
     from fastapi import FastAPI
     from fastapi.responses import StreamingResponse
@@ -66,7 +66,7 @@ FIXTURE = textwrap.dedent(
                 yield f"id: {{index}}\\ndata: {{index}}\\n\\n"
                 await asyncio.sleep({FRAME_INTERVAL})
         return StreamingResponse(frames(), media_type="text/event-stream")
-    '''
+    """
 )
 
 
@@ -235,9 +235,13 @@ async def measure(direct: str, proxied: str, args: argparse.Namespace) -> dict:
         proxied_runs = await streams(proxied, args.streams)
         # Pair each frame with the median direct arrival of the same frame.
         baseline = [statistics.median(run[index] for run in direct_runs) for index in range(FRAMES)]
-        added.append(p99(sorted(
-            run[index] - baseline[index] for run in proxied_runs for index in range(FRAMES)
-        )))
+        added.append(
+            p99(
+                sorted(
+                    run[index] - baseline[index] for run in proxied_runs for index in range(FRAMES)
+                )
+            )
+        )
     return {
         "saturated": {"direct": vars(direct_reads), "proxied": vars(proxied_reads)},
         "offered_per_second": rate,
@@ -255,8 +259,12 @@ def main() -> int:
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--streams", type=int, default=10)
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--load", type=float, default=0.5,
-                        help="offered load for the latency gate, as a share of direct throughput")
+    parser.add_argument(
+        "--load",
+        type=float,
+        default=0.5,
+        help="offered load for the latency gate, as a share of direct throughput",
+    )
     parser.add_argument("--output", help="write the measurements here as JSON")
     args = parser.parse_args()
 
@@ -265,8 +273,17 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as directory:
         Path(directory, "bench_fixture.py").write_text(FIXTURE)
         app = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "bench_fixture:app", "--port", str(app_port),
-             "--log-level", "warning", "--no-access-log"],
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "bench_fixture:app",
+                "--port",
+                str(app_port),
+                "--log-level",
+                "warning",
+                "--no-access-log",
+            ],
             cwd=directory,
             preexec_fn=pinned(app_cpus),
         )
@@ -305,9 +322,8 @@ def main() -> int:
     if result["throughput_ratio"] < THROUGHPUT_RATIO:
         failures.append(f"throughput {result['throughput_ratio']:.3f}x < {THROUGHPUT_RATIO}x")
     if result["sse_frame_added_p99_ms"] > SSE_FRAME_ADDED_P99_MS:
-        failures.append(
-            f"SSE frame added p99 {result['sse_frame_added_p99_ms']:.2f} ms > {SSE_FRAME_ADDED_P99_MS} ms"
-        )
+        added = result["sse_frame_added_p99_ms"]
+        failures.append(f"SSE frame added p99 {added:.2f} ms > {SSE_FRAME_ADDED_P99_MS} ms")
     for failure in failures:
         print(f"backend-performance: {failure}", file=sys.stderr)
     return 1 if failures else 0
