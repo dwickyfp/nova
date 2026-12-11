@@ -447,6 +447,37 @@ findings. In particular:
   engine work); dropping or locking a user does not end their open web
   sessions; a statement or delegated scheduled run already in flight
   finishes; no live browser or multi-replica acceptance was run.
+- SQL role revoke fence (12 December 2026, metadata 0137,
+  [POLICY_STORE.md](../native-engine/POLICY_STORE.md#roles-granted-in-sql-0136)):
+  implemented and active. `REVOKE ROLE ... FROM USER` and `... FROM ROLE`
+  run on the gateway write a `lakespace_session_role_fences` event in the
+  revoke's transaction naming the affected users (the user; every holder of
+  the grantee role or a role inheriting it); grants and no-op or refused
+  revokes write none. The outbox worker claims events with lease and
+  fencing token, sets each user's role epoch to an event-derived token
+  (idempotent; a pending app-side change keeps its mark) and records an
+  immutable receipt; failures defer with backoff (at most 30 s) and retry.
+  Sessions then fail closed (no active role) and re-read the store as the
+  user at the next request. Decisions (delegated, recommended option):
+  table-backed outbox with in-row receipt on the existing outbox worker and
+  login, affected users computed in SQL under the role-change lock, a fence
+  only (no proactive store read by the outbox login, so it gets no user-store
+  grant), no per-request PG revision check in the web. Tested: unit
+  (`test_session_role_fences.py` 13, with `test_outbox_publisher.py` and
+  `test_session_role_changes.py`: 34 passed) and real PG17 on a disposable
+  fixture (`test_metadata_session_role_fences.py` 8 passed; related
+  `test_metadata_policy_sql_role_grants.py`, `test_metadata_session_role_changes.py`,
+  `test_metadata_jobs.py`, `test_metadata_bootstrap.py`,
+  `test_metadata_policy_roles.py`, users/roles admin: 121 passed; migrator
+  and password history: 31 passed). Still open: the window between the
+  revoke's commit and the worker's claim (about 1 s; as long as the outbox
+  worker is down), during which the app's own checks see cached roles;
+  open MySQL/Flight SQL gateway sessions keep their role until they
+  reconnect or `USE ROLE`; applied events are not pruned; no gateway
+  end-to-end run (a SQL `REVOKE ROLE` through a built gateway, then the
+  consumer) was made locally: the local release gateway predates
+  NSQL-GOV-004 and a rebuild did not fit the disk floor. CI's "Engine policy
+  store" job runs the gateway's revoke against the migrated schema.
 - Earlier live AI/MCP/Studio timeouts, a stalled run and one creation failure
   after commit remain recorded. New passing attempts do not erase them.
 - Workspace CAS, notebook package identity, Task orphan reconciliation,

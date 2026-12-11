@@ -392,12 +392,20 @@ grants once it has read the store. A statement already running finishes.
 The fence is the same pattern as the password reset's session epoch below,
 which ends every session instead.
 
-Open: a `REVOKE ROLE` run as SQL on the gateway (NSQL-GOV-004, metadata
-0136) changes the same tables through `change_role_grant` but cannot reach
-this session store, so it does not fence or refresh the affected web
-sessions. The gateway refuses the revoked role at the next identity
-assertion once it has read the store; the web session keeps its cached
-roles and active role until the user signs in again or the session expires
+A `REVOKE ROLE` run as SQL on the gateway (NSQL-GOV-004, metadata 0136)
+changes the same tables through `change_role_grant`, which cannot reach this
+session store. Since 0137 it records the affected users (the user, or every
+holder of the grantee role or of a role inheriting it) in
+`lakespace_session_role_fences` in the revoke's transaction. The outbox
+worker claims each event with a lease and fencing token, sets those users'
+role epoch to a token derived from the event
+(`SessionStore.fence_role_change`, which leaves a pending app-side change's
+mark in place) and records a receipt (`auth/session_role_fences.py`). Their
+sessions then take step 3: no active role until the next request re-reads
+the store as the user. Redelivery sets the same epoch and changes nothing.
+Until the worker applies the event (about a second; longer while the outbox
+worker is down) the web session keeps its cached roles; the gateway refuses
+the revoked role once it has read the store
 ([POLICY_STORE.md](POLICY_STORE.md#roles-granted-in-sql-0136)).
 
 ## Sessions and password changes

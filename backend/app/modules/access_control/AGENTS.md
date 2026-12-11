@@ -25,6 +25,12 @@ Paths below are repository-relative; local Python commands run from `backend/`.
   `auth/session_roles.role_change` and names the affected users before it
   commits, so their open sessions advance their context version and drop a
   revoked active role ([user store](../../../../docs/architecture/native-engine/USER_STORE.md#sessions-and-role-changes)).
+  A `REVOKE ROLE` run in SQL on the gateway cannot reach the session store:
+  `change_role_grant` records the affected users in
+  `lakespace_session_role_fences` in its transaction (metadata 0137) and the
+  outbox worker applies the fence (`auth/session_role_fences.py`). A new
+  store path that takes a role away from users writes that event too; grants
+  need none.
   New passwords go through `LakeSpaceUserRepository`, which refuses the last
   three; never write `password_hash` around it.
 - Access Control writes roles and members through the policy store functions.

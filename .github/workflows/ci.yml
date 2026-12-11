@@ -178,6 +178,7 @@ jobs:
               tests/integration/test_metadata_policy_replace_data_policy.py
               tests/integration/test_metadata_policy_roles.py
               tests/integration/test_metadata_policy_sql_role_grants.py
+              tests/integration/test_metadata_session_role_fences.py
               tests/integration/test_metadata_policy_store_api.py
               tests/integration/test_metadata_preferences.py
               tests/integration/test_metadata_retired_agents.py

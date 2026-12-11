@@ -100,8 +100,9 @@ class SessionStore:
     - roles: comma-separated StarRocks roles
     """
 
-    def __init__(self):
-        self._redis: aioredis.Redis | None = None
+    def __init__(self, client: aioredis.Redis | None = None):
+        # A worker that already holds a Redis client (the outbox role) passes it.
+        self._redis: aioredis.Redis | None = client
 
     async def init(self) -> None:
         """Initialize Redis connection. Call once at startup."""
@@ -170,6 +171,28 @@ class SessionStore:
             "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end "
             "redis.call('SET',KEYS[1],ARGV[2]); return 1",
             1, f"{ROLE_EPOCH_PREFIX}{username}", f"pending:{token}", token,
+        ))
+
+    async def fence_role_change(self, username: str, token: str) -> bool:
+        """A committed change to ``username``'s roles that this app did not make
+        (a ``REVOKE ROLE`` run in SQL): every open session must re-read them.
+
+        Sets the role epoch to ``token``, so each session whose epoch differs
+        reports no active role and re-reads the store as the user at its next
+        request. Setting the same ``token`` again changes nothing (redelivery).
+        A change already in flight (``pending:``) keeps its mark: it publishes
+        after its own commit, which reads the store after this change.
+        Returns whether the epoch is now ``token``.
+        """
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        if not token or token.startswith("pending:"):
+            raise ValueError("A fence token is required")
+        return bool(await self._redis.eval(
+            "local current = redis.call('GET', KEYS[1]) "
+            "if current and string.sub(current, 1, 8) == 'pending:' then return 0 end "
+            "redis.call('SET', KEYS[1], ARGV[1]); return 1",
+            1, f"{ROLE_EPOCH_PREFIX}{username}", token,
         ))
 
     async def apply_roles(

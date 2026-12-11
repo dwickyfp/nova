@@ -698,28 +698,65 @@ quoted).
   statement, and a user may activate the role at the next sign-in or `USE
   ROLE`. Gateways that did not run the statement take it at their next
   read (every 5 seconds).
-- **Open web sessions.** The app's own API fences the open sessions of
-  every user who loses a role (directly, or through a role that inherited
-  it) in its session store before the change commits
-  (`auth/session_roles.py`, USER_STORE.md "Sessions and role changes").
-  The gateway cannot reach that store, so a `REVOKE ROLE` in SQL (from a
-  user or from a role) does not fence them. What happens instead:
-  - Each request the web sends to the gateway signs in by identity
-    assertion, which checks that the user may activate the role
-    (`assertion.rs`) from the store's snapshot. Once the gateway has read
-    the revoke (at once on the gateway that ran it, within 5 seconds on
-    the others), the web's queries under the revoked role are refused.
-  - An open gateway session (a MySQL client or a Flight SQL connection)
-    keeps the role it signed in with until it closes or runs `USE ROLE`.
-  - The web session keeps the roles and the active role it read at
-    sign-in. The app's own checks that read the active role from the
-    session (metadata row security, Access Control pages, model access)
-    still see the revoked role until the user signs in again, the session
-    expires, or an app-side role change fences that user.
-  This stays open (W5 plan, open items): the fix is a session-store fence
-  the app applies from the store, for example an outbox event written by
-  `change_role_grant` that the outbox worker turns into the same fence and
-  publication.
+- **Open web sessions (0137).** The app's own API fences the open sessions
+  of every user who loses a role in its session store before the change
+  commits (`auth/session_roles.py`, USER_STORE.md "Sessions and role
+  changes"). The gateway cannot reach that store, so `change_role_grant`
+  records the intent instead, in the revoke's own transaction:
+  - A revoke that removed a row writes one event to
+    `lakespace_session_role_fences`: for `REVOKE ROLE r FROM USER u` the
+    user; for `REVOKE ROLE r FROM ROLE p` every user who holds `p` or a
+    role that inherits `p` at any depth (read under the role-change lock),
+    with the revoked role, the grantee and the store revision. A grant, a
+    revoke that changed nothing (`not_granted`), a refused revoke and a
+    revoke whose grantee nobody holds write nothing; the event rolls back
+    with the revoke. Grants need no fence: a granted role is offered at the
+    next sign-in or `USE ROLE`.
+  - The app's outbox worker (`lakespace_meta_outbox`, a SERVICE actor)
+    claims events with a lease and fencing token as it claims job wakeups,
+    sets each user's role epoch in the session store to a token derived
+    from the event, and records the receipt (`applied_at`,
+    `applied_lease_token`; immutable). Each open session of those users
+    then reports no active role and re-reads the store as the user at its
+    next request, the path a session takes when an app-side publication
+    did not reach it: a revoked active role is cleared and the user chooses
+    another; other roles continue under a new security context version.
+    Notebook and task data tokens stop at their next command. A change
+    already being made through the app keeps its pending mark: it publishes
+    after its own commit, which reads the store after this one.
+  - Delivery is at least once. A failed fence (Redis unavailable, a
+    timeout under the lease) is deferred with backoff of at most 30 seconds
+    and retried without end; a lost lease records no receipt and does not
+    defer the newer claim. Applying the same event again sets the same
+    epoch, so it changes nothing. Forced RLS lets only the outbox login
+    read and lease events (`job_worker('outbox')`); no login inserts or
+    deletes them; the engine's login reaches the table only through
+    `change_role_grant`.
+  - The window: between the revoke's commit and the worker applying the
+    event (its poll is 1 second) the web session still uses its cached
+    roles in the app's own checks (metadata row security, Access Control
+    pages, model access). The gateway refuses the revoked role at the next
+    identity assertion once it has read the store (at once on the gateway
+    that ran the revoke, within 5 seconds on the others). If the outbox
+    worker is down the events wait in the table and apply when it returns;
+    the window lasts that long. A per-request store read in the web was
+    not added: it would put a PG read on every request.
+  - Still open: an open gateway session (a MySQL client or a Flight SQL
+    connection) keeps the role it signed in with until it closes or runs
+    `USE ROLE`; applied events are not yet pruned.
+  - `GRANT OWNERSHIP ... DROP CURRENT GRANTS` changes privileges, not
+    roles, so it writes no event: the gateway and the app read privileges
+    from the store per statement or request.
+- Reverse 0137 with `rollback/0137_sql_role_revoke_session_fences.sql`
+  (`--revert 137`): unapplied events are dropped and a SQL revoke no longer
+  fences web sessions, as at 0136. Tests:
+  `backend/tests/integration/test_metadata_session_role_fences.py` (PG17:
+  the event per revoke kind, none for a grant or a no-op, rollback with the
+  revoke, outbox-only RLS and grants, fenced concurrent claims, immutable
+  receipt, deferral, the consumer fencing real sessions that then re-read
+  the store, the reversal) and `backend/tests/unit/test_session_role_fences.py`
+  (idempotent redelivery, a change in flight, retries with backoff, a lost
+  lease, shutdown, the outbox loop).
 - Reverse with `rollback/0136_policy_store_sql_role_grants.sql` (`--revert
   136`): the gateway refuses these statements again; grants already made
   stay.

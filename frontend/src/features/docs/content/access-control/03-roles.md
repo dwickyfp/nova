@@ -75,13 +75,13 @@ analysis services.
 
 **Ask Astro** opens the assistant to explain the role's access.
 
-In SQL, list a role's permissions with:
+In SQL, list the permissions granted to a role with:
 
 ```sql
-SHOW GRANTS FOR ROLE DOCS_QA_ACL_VIEWER;
+SHOW GRANTS TO ROLE DOCS_QA_ACL_VIEWER;
 ```
 
-Each row is one privilege the role holds, with the object it is on.
+Each row is one privilege granted to the role, with the object it is on.
 
 List every role with `SHOW ROLES;`.
 
@@ -105,9 +105,10 @@ You cannot take away a person's default role this way. Give them another
 default role first.
 
 A person who is signed in to LakeSpace when you take a role away in SQL
-still sees that role until they sign out and back in, but their queries
-under it are refused within a few seconds. To update their open sessions at
-once, take the role away on the **Users** page instead.
+loses it within a few seconds, at their next action, as when you take it
+away on the **Users** page: if they were working under that role, they
+choose another of their roles before they continue. A query already running
+finishes.
 
 ## Nest a role in another role
 
@@ -121,7 +122,9 @@ REVOKE ROLE DOCS_QA_ACL_VIEWER FROM ROLE DOCS_QA_ACL_LEAD;
 
 People working under `DOCS_QA_ACL_LEAD` can read what `DOCS_QA_ACL_VIEWER`
 can from their next query, and lose it from their next query after the
-revoke.
+revoke. Anyone signed in with `DOCS_QA_ACL_LEAD`, or with a role that
+includes it, has their open sessions updated within a few seconds, as when
+you take a role away from a person.
 
 Only a security administrator role, such as `ACCOUNTADMIN` or
 `SECURITYADMIN`, gives or takes away roles in SQL. LakeSpace refuses a
