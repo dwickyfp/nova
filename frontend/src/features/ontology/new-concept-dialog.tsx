@@ -41,7 +41,7 @@ function Label({ children, id }: { children: React.ReactNode; id?: string }) {
   return <span id={id} className='type-caption text-ink-secondary'>{children}</span>
 }
 
-/** The tables the caller can read, as `database.table`. */
+/** The tables the caller can read, as `catalog.database.table`. */
 function useTables(open: boolean) {
   const databases = useQuery({
     queryKey: ['ontology', 'new-concept', 'databases'],
@@ -83,7 +83,8 @@ export function NewConceptDialog({ open, onOpenChange, graph }: {
   const [adding, setAdding] = useState<string | null>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const tables = useTables(open)
-  const [database, tableName] = table.split('.')
+  const [catalog = '', schema = '', tableName = ''] = table.split('.')
+  const database = catalog && schema ? `${catalog}.${schema}` : ''
   const columns = useQuery({
     queryKey: ['ontology', 'new-concept', 'columns', table],
     queryFn: () => metadataApi.getTableDetail(database, tableName),

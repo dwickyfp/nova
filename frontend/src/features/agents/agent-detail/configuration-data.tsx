@@ -27,7 +27,7 @@ import { Callout, TableCard } from '@/features/monitoring/components/lake-kit'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
 import { agentsApi, type AgentCreateInput, type ResourceBindings, type TableBinding } from '../api'
-import { metadataApi } from '../metadata-api'
+import { metadataApi, splitDatabase } from '../metadata-api'
 import { AgentResourceBindings } from './resource-bindings'
 
 type SetDraft = <K extends keyof AgentCreateInput>(key: K, value: AgentCreateInput[K]) => void
@@ -120,10 +120,14 @@ function TableDialog({
   onSave: (binding: TableBinding) => void
   onClose: () => void
 }) {
-  const [database, setDatabase] = useState(initial?.table.split('.')[0] ?? '')
+  // A binding names `database.table`; the picker lists `catalog.database`
+  // pairs, whose catalog is the binding's database.
+  const [picked, setDatabase] = useState('')
   const [table, setTable] = useState(initial?.table.split('.')[1] ?? '')
   const [columns, setColumns] = useState<string[]>(initial?.columns ?? [])
   const databases = useQuery({ queryKey: ['agent-data', 'databases'], queryFn: () => metadataApi.listDatabases() })
+  const bound = initial?.table.split('.')[0]
+  const database = picked || (bound ? databases.data?.find((pair) => splitDatabase(pair).catalog === bound) ?? '' : '')
   const tables = useQuery({
     queryKey: ['agent-data', 'tables', database],
     queryFn: () => metadataApi.listTables(database),
@@ -186,7 +190,7 @@ function TableDialog({
         <DialogFooter>
           <Button variant='outline' onClick={onClose}>Cancel</Button>
           <Button disabled={!database || !table || !columns.length}
-            onClick={() => onSave({ table: `${database}.${table}`, columns: names.filter((n) => columns.includes(n)) })}>
+            onClick={() => onSave({ table: `${splitDatabase(database).catalog}.${table}`, columns: names.filter((n) => columns.includes(n)) })}>
             {initial ? 'Save table' : 'Add table'}
           </Button>
         </DialogFooter>

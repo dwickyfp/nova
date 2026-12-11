@@ -1174,8 +1174,10 @@ impl LakeSpaceSession {
     }
 
     /// `REMOVE @s[/path] [LIKE '...']`: removes the files, with `WRITE`.
-    /// The destructive-action confirmation is the client's, as for
-    /// `DELETE`. Returns one row: the number of files removed.
+    /// The path names a folder or, when no file is below it, one file
+    /// (`REMOVE @s/2026/a.csv`). The destructive-action confirmation is the
+    /// client's, as for `DELETE`. Returns one row: the number of files
+    /// removed.
     pub(crate) async fn remove_stage_files(&self, files: &StageFiles) -> Result<RecordBatch> {
         let stage = self.resolve_stage(&files.stage, StageAccess::Write).await?;
         let storage = self
@@ -1183,6 +1185,20 @@ impl LakeSpaceSession {
             .clone()
             .ok_or_else(|| unsupported("removing the files of a stage"))?;
         let mut listed = storage.list(&stage).await?;
+        if listed.is_empty()
+            && let Some(file) = &stage.path
+        {
+            let whole = ResolvedStage {
+                path: None,
+                ..stage.clone()
+            };
+            listed = storage
+                .list(&whole)
+                .await?
+                .into_iter()
+                .filter(|f| f.path == *file)
+                .collect();
+        }
         if let Some(pattern) = &files.like {
             like(&mut listed, pattern, |f| f.path.clone())?;
         }

@@ -142,6 +142,23 @@ def test_statement_names_a_relation_alone_or_qualified():
     assert not names("SELECT * FROM other.orders", "sales_db", "orders", "sales_db")
 
 
+def test_a_relation_of_a_catalog_is_counted_by_its_full_name():
+    def names(sql, event_database="lake", event_schema="sales"):
+        return usage_module.names_relation(sql, "sales", "orders", event_database,
+                                           catalog="lake", event_schema=event_schema)
+
+    assert names("SELECT * FROM lake.sales.orders", event_database="warehouse")
+    assert names('SELECT * FROM `lake`.`sales`.`orders`', event_database=None)
+    assert not names("SELECT * FROM archive.sales.orders")
+    assert names("SELECT * FROM sales.orders")
+    assert not names("SELECT * FROM sales.orders", event_database="archive")
+    assert names("SELECT * FROM orders")
+    assert not names("SELECT * FROM orders", event_schema="ops")
+    assert not names("SELECT * FROM orders", event_database="sales")
+    assert not names("CREATE MATERIALIZED VIEW orders_mv AS SELECT 1", event_database="sales")
+    assert names("SELECT * FROM orders", event_schema=None)
+
+
 def test_repeated_statements_group_without_their_literals():
     shape = usage_module.shape
     assert shape("SELECT * FROM orders WHERE id = 7") == shape(

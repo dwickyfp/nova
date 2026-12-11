@@ -12,7 +12,8 @@ export function RelationField({ label, value, onChange }: {
   value: string
   onChange: (value: string) => void
 }) {
-  const [database, setDatabase] = useState(value.split('.')[0] || '')
+  // A relation is `catalog.database.relation`; its database is the first two parts.
+  const [database, setDatabase] = useState(value.split('.').length > 2 ? value.split('.').slice(0, 2).join('.') : '')
   const databases = useQuery({
     queryKey: ['intelligence', 'databases'],
     queryFn: async () => {

@@ -27,9 +27,9 @@ rc admin policy attach local/ lakespace-polaris --user "$POLARIS_S3_ACCESS_KEY" 
 if [ -n "${LAKESPACE_STAGE_VENDOR_ACCESS_KEY:-}" ] && [ -n "${LAKESPACE_STAGE_VENDOR_SECRET_KEY:-}" ]; then
   cat > /tmp/stage-vendor.json <<P
 {"Version":"2012-10-17","Statement":[
- {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::$LAKE_BUCKET/warehouse/_stages/*"]},
+ {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::$LAKE_BUCKET/warehouse/_stages/*","arn:aws:s3:::$LAKE_BUCKET/databases/*/_stages/*"]},
  {"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::$LAKE_BUCKET/landing/*"]},
- {"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::$LAKE_BUCKET"],"Condition":{"StringLike":{"s3:prefix":["warehouse/_stages/*","landing/*"]}}}]}
+ {"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::$LAKE_BUCKET"],"Condition":{"StringLike":{"s3:prefix":["warehouse/_stages/*","databases/*/_stages/*","landing/*"]}}}]}
 P
   rc admin policy create local/ lakespace-stage-vendor /tmp/stage-vendor.json >/dev/null
   rc admin user add local/ "$LAKESPACE_STAGE_VENDOR_ACCESS_KEY" "$LAKESPACE_STAGE_VENDOR_SECRET_KEY" >/dev/null

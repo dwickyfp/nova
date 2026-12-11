@@ -713,6 +713,21 @@ async fn list_and_remove_go_through_stage_storage_with_their_privilege() {
         .await
         .unwrap();
     assert_eq!(none, [["0"]]);
+
+    // A path that names one file removes that file.
+    let one = rows(&mut writer, "remove @sales.public.landing/2025/c.csv")
+        .await
+        .unwrap();
+    assert_eq!(one, [["1"]]);
+    let left = rows(&mut reader, "list @sales.public.landing")
+        .await
+        .unwrap();
+    let names: Vec<&str> = left.iter().map(|r| r[0].as_str()).collect();
+    assert_eq!(names, ["2026/b.json"]);
+    let missing = rows(&mut writer, "remove @sales.public.landing/2025/c.csv")
+        .await
+        .unwrap();
+    assert_eq!(missing, [["0"]]);
 }
 
 /// The checked forms the catalog stores.

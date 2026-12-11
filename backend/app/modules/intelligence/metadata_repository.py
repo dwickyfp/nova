@@ -153,6 +153,26 @@ class IntelligenceMetadataRepository:
         await self.add_version(view_id, definition, fingerprint, expected_latest=0)
         return view
 
+    async def create_from_import(
+        self, *, database: str, schema: str, name: str, view_id: str,
+        definition: dict[str, Any], fingerprint: str, validation: dict[str, Any],
+    ) -> str:
+        """Create a view from an Ossie import with its first version and check
+        report, published when the report passes: one call of the store's
+        ``create_semantic_view_from_import`` (0131), for a bound user. The
+        caller has asked the gateway's AuthorizeCreateSemanticView first; the
+        store cannot resolve a schema's grants by name. Returns ``ACTIVE`` or
+        ``DRAFT``. The query login may write nothing else."""
+        await self._bound()
+        row = await self._one(
+            "SELECT lakespace_meta.create_semantic_view_from_import"
+            "(%s,%s,%s,%s,%s,%s,%s) AS status",
+            (database, schema, name, view_id, Jsonb(definition), fingerprint,
+             Jsonb(validation)),
+        )
+        assert row is not None
+        return str(row["status"])
+
     async def get_view(self, view_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
