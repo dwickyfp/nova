@@ -89,10 +89,11 @@ async def test_names_and_protected_roles_are_refused(store):  # noqa: F811
     for name in ("two words", "9lives", "semi;colon", "r" * 129, ""):
         await refused(store, "22023", DEFINE, (True, name, None))
     await refused(store, "22023", DEFINE, (None, "r", None))
-    for name in ("accountadmin", "ACCOUNTADMIN", "securityadmin"):
+    # ACCOUNTADMIN is the one built-in role (0068), in any spelling.
+    for name in ("accountadmin", "ACCOUNTADMIN"):
         await refused(store, "42501", DEFINE, (False, name, None))
     assert await store.revision() == start
-    assert {"accountadmin", "securityadmin"} <= await role_names(store)
+    assert "accountadmin" in await role_names(store)
 
 
 async def test_a_role_held_or_owning_objects_stays(store):  # noqa: F811

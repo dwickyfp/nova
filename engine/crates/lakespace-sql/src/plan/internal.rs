@@ -106,15 +106,27 @@ impl LakeSpaceSession {
         }
         // A dropped internal database leaves this session too, so its name
         // is not mistaken for a configured database and can be made again.
-        for name in self.ctx.catalog_names() {
+        // The session's catalog list is rebuilt without it: deregistering
+        // asks the catalog to give up its schemas first, which an Iceberg
+        // database does not do.
+        let names = self.ctx.catalog_names();
+        if !names.iter().any(|name| internal.dropped(name)) {
+            return;
+        }
+        use datafusion::catalog::{CatalogProviderList, MemoryCatalogProviderList};
+        let kept = MemoryCatalogProviderList::new();
+        let state = self.ctx.state_ref();
+        let mut state = state.write();
+        let list = state.catalog_list().clone();
+        for name in names {
             if internal.dropped(&name) {
-                let _ = self
-                    .ctx
-                    .state()
-                    .catalog_list()
-                    .deregister_catalog(&name, true);
+                continue;
+            }
+            if let Some(catalog) = list.catalog(&name) {
+                kept.register_catalog(name, catalog);
             }
         }
+        state.register_catalog_list(Arc::new(kept));
     }
 
     /// The creating role of each internal database served now, by name.

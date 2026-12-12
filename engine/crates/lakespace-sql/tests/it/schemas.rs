@@ -661,7 +661,7 @@ impl InternalDatabases for Dropping {
                         )
                         .unwrap();
                 }
-                let catalog: Arc<dyn CatalogProvider> = Arc::new(catalog);
+                let catalog: Arc<dyn CatalogProvider> = Arc::new(Lake(catalog));
                 (name.clone(), catalog)
             })
             .collect()
@@ -691,6 +691,21 @@ impl InternalDatabases for Dropping {
 
     fn dropped(&self, database: &str) -> bool {
         self.gone.lock().unwrap().iter().any(|d| d == database)
+    }
+}
+
+/// A database as the gateway serves one: like an Iceberg database, it does
+/// not give up its schemas to a catalog deregistration.
+#[derive(Debug)]
+struct Lake(MemoryCatalogProvider);
+
+impl CatalogProvider for Lake {
+    fn schema_names(&self) -> Vec<String> {
+        self.0.schema_names()
+    }
+
+    fn schema(&self, name: &str) -> Option<Arc<dyn datafusion::catalog::SchemaProvider>> {
+        self.0.schema(name)
     }
 }
 
