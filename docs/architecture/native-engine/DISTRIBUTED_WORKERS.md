@@ -76,8 +76,12 @@ Compose: the `lakespace-cluster` profile in
 
 ## Adding executors
 
-An executor registers with the scheduler when it starts; the next stages
-schedule tasks on it, including stages of a query already running. Nothing
+An executor registers with the scheduler when it starts; from then on its
+free slots take tasks, including tasks of stages of a query already running.
+Ballista's default distribution (bias) binds each task to the executor with
+the most free slots, ties in a fixed order, so under light load a new
+executor can stay idle until the others' slots are taken (the gateway test
+runs three queries at once to show it takes tasks). Nothing
 restarts (gateway acceptance); joining in the middle of a running query is
 shown in-process (`ballista_scaling`). There is no autoscaler, drain or rebalancing (non-goals of this
 delivery). Removing an executor while a query uses it is not tested.

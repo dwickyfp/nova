@@ -373,13 +373,27 @@ async fn reads_run_on_a_cluster_of_worker_processes() {
         "the query submitted as exec-2 started"
     );
     // A joining executor registers on its own schedule (process start, then
-    // its first heartbeat): later queries run until it takes tasks, within a
-    // bound, instead of after a fixed pause a slow host may not meet.
+    // its first heartbeat). Ballista's default task distribution (bias) binds
+    // tasks to the executors with the most free slots, ties in the order of
+    // its executor map, which is fixed for the scheduler's life: one query
+    // whose stages fit in exec-0 and exec-1's four slots may never reach
+    // exec-2. Three queries at once need more slots than the first two
+    // executors have, so a registered exec-2 must take tasks; they run until
+    // it does, within a bound.
+    let mut more = [client(&address).await, client(&address).await];
+    for c in &mut more {
+        c.handshake("full", "pw").await.unwrap();
+    }
     let joined = Instant::now();
     let mut ran = BTreeSet::new();
     while !ran.contains("exec-2") && joined.elapsed() < Duration::from_secs(60) {
         clear_evidence(&evidence);
-        assert_eq!(query(&mut full, &sql()).await.unwrap(), all);
+        let (a, b, c) = (sql(), sql(), sql());
+        let [m1, m2] = &mut more;
+        let (r0, r1, r2) = tokio::join!(query(&mut full, &a), query(m1, &b), query(m2, &c));
+        for rows in [r0, r1, r2] {
+            assert_eq!(rows.unwrap(), all);
+        }
         ran = executors_in(&evidence);
     }
     if !ran.contains("exec-2") {
