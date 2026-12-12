@@ -382,10 +382,24 @@ async fn reads_run_on_a_cluster_of_worker_processes() {
         assert_eq!(query(&mut full, &sql()).await.unwrap(), all);
         ran = executors_in(&evidence);
     }
-    assert!(
-        ran.contains("exec-2"),
-        "the new executor took tasks within 60 s: {ran:?}"
-    );
+    if !ran.contains("exec-2") {
+        // Name the cause: the joining executor's and the scheduler's own logs.
+        let tail = |name: &str| {
+            let log = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+            let lines: Vec<&str> = log.lines().collect();
+            lines[lines.len().saturating_sub(40)..].join("\n")
+        };
+        let alive = workers
+            .0
+            .iter_mut()
+            .find(|(name, _)| name == "exec-2")
+            .map(|(_, child)| format!("{:?}", child.try_wait()));
+        panic!(
+            "the new executor took tasks within 60 s: {ran:?}; exec-2 exit status: {alive:?}\n--- exec-2.log\n{}\n--- scheduler.log\n{}",
+            tail("exec-2.log"),
+            tail("scheduler.log")
+        );
+    }
     let mut three_ms = vec![];
     for _ in 0..REPS {
         let (ms, rows) = timed(&mut full, &sql()).await;
