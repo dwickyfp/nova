@@ -186,7 +186,7 @@ export function PredictTab() {
       <EmptyState
         icon={Play}
         title='Nothing to predict with yet'
-        description='Train a model, then point an alias at a version to score rows with it.'
+        description='Train a model and give a version an alias first.'
       />
     )
   }

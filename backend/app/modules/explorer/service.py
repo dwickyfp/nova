@@ -505,7 +505,11 @@ class ExplorerService:
         except Exception:  # noqa: BLE001 - owners are descriptive; the list still shows
             log.debug("Catalog annotations unavailable", exc_info=True)
         policies = await policy_badges(user, scoped, database, tables)
-        return await database_usage(user, scoped, database, tables, days, owners, policies)
+        # Every relation the caller lists is counted, as the catalog page
+        # counts them, so "Most queried" agrees on both pages (QA D11).
+        return await database_usage(
+            user, scoped, database, sorted(relations), days, owners, policies
+        )
 
     async def table_history(
         self, database: str, table: str, *, user: dict, catalog: str | None = None

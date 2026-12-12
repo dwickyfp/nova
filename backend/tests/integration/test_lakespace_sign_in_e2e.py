@@ -47,7 +47,7 @@ class Sessions:
         self._ids = itertools.count(1)
 
     async def create(self, username, encrypted, roles, *, default_role=None, active_role=None,
-                     credential_epoch=None):
+                     credential_epoch=None, role_epoch=None):
         assert default_role in roles and active_role in roles
         session_id = f"lakespace-session-{next(self._ids)}"
         self.rows[session_id] = {
@@ -56,11 +56,15 @@ class Sessions:
             "default_role": default_role, "active_role": active_role,
             "security_context_version": 1, "session_id": session_id,
             "credential_epoch": credential_epoch or "0",
+            "role_epoch": role_epoch or "0",
         }
         return session_id
 
     async def credential_epoch(self, username):
         return "0"  # no password reset is pending in these runs
+
+    async def role_epoch(self, username):
+        return "0"  # no role change is pending in these runs
 
     async def owned_by(self, session_id, username):
         row = self.rows.get(session_id)
@@ -94,7 +98,7 @@ def sessions(monkeypatch, store) -> Sessions:  # noqa: F811
     monkeypatch.setattr(settings, "SECRET_KEY", secrets.token_urlsafe(32))  # this run only
     held = Sessions()
     for name in ("create", "get", "delete", "set_active_role", "credential_epoch",
-                 "owned_by", "console_work_revoked"):
+                 "role_epoch", "owned_by", "console_work_revoked"):
         monkeypatch.setattr(service_module.session_store, name, getattr(held, name),
                             raising=False)
     monkeypatch.setattr(service_module, "metadata_db", lambda: store.web)

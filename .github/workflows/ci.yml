@@ -116,8 +116,10 @@ jobs:
               tests/integration/test_agent_rule_proposal_live.py
               tests/integration/test_metadata_admin_roles_any_case.py
               tests/integration/test_metadata_ai_configuration.py
+              tests/integration/test_metadata_assistant_tool_consents.py
               tests/integration/test_metadata_audit.py
               tests/integration/test_metadata_autopilot_acceptance_names.py
+              tests/integration/test_metadata_autopilot_handoffs.py
               tests/integration/test_metadata_catalog.py
               tests/integration/test_metadata_catalog_classified_at.py
               tests/integration/test_metadata_fresh_install.py
@@ -141,6 +143,7 @@ jobs:
               tests/integration/test_metadata_query_autopilot.py
               tests/integration/test_metadata_retained_legacy.py
               tests/integration/test_metadata_retire_routine_load.py
+              tests/integration/test_metadata_session_role_changes.py
               tests/integration/test_metadata_task_failure_notifications.py
               tests/integration/test_metadata_viz.py
               tests/integration/test_metadata_viz_widget_count.py
@@ -167,12 +170,17 @@ jobs:
               tests/integration/test_metadata_model_aliases.py
               tests/integration/test_metadata_lakespace_users.py
               tests/integration/test_metadata_operations_monitoring.py
+              tests/integration/test_metadata_password_history.py
               tests/integration/test_metadata_policy_data_policies.py
               tests/integration/test_metadata_policy_engine_login.py
               tests/integration/test_metadata_policy_grant_login.py
               tests/integration/test_metadata_policy_impersonation.py
+              tests/integration/test_metadata_policy_model_grants.py
               tests/integration/test_metadata_policy_replace_data_policy.py
               tests/integration/test_metadata_policy_roles.py
+              tests/integration/test_metadata_policy_sql_role_grants.py
+              tests/integration/test_metadata_policy_sql_roles.py
+              tests/integration/test_metadata_session_role_fences.py
               tests/integration/test_metadata_policy_store_api.py
               tests/integration/test_metadata_preferences.py
               tests/integration/test_metadata_retired_agents.py
@@ -1245,7 +1253,8 @@ jobs:
               "grant_type": "client_credentials", "client_id": "root",
               "client_secret": os.environ["POLARIS_ROOT_SECRET"],
               "scope": "PRINCIPAL_ROLE:ALL"})["access_token"]
-          current = [f"lakespace_{name}" for name in ("planner", "writer", "maintenance")]
+          # The earlier release had no executor principal (distributed reads).
+          current = [f"lakespace_{name}" for name in ("planner", "writer", "maintenance", "executor")]
           for name in current:
               call("DELETE", f"/api/management/v1/principal-roles/{name}", token=token)
               call("DELETE", f"/api/management/v1/principals/{name}", token=token)

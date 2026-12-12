@@ -23,6 +23,10 @@ caller can already read, in one read-only metadata transaction as the caller.
 * ``mention``: a dashboard comment by someone else in the last 30 days that
   mentions the caller as ``@name``. Row security on comments admits only
   dashboards the caller may view in the active role.
+* ``autopilot``: an Autopilot suggestion an ACCOUNTADMIN sent to the caller
+  in the last 30 days, because it changes a query the caller runs (0138).
+  Row security on sends admits only rows naming the caller as recipient (an
+  ACCOUNTADMIN reads every send, so the query names the caller too).
 
 What the caller has read is one personal preference, ``notifications.read``:
 the time up to which everything is read ("Mark all as read") and the ids read
@@ -39,6 +43,7 @@ from typing import Any
 
 from app.common.preference_store import read_value, write_values
 from app.core.metadata_scope import actor_for, metadata_transaction
+from app.modules.query_autopilot.guidance import suggestion_title
 
 from .schemas import MarkRead, NotificationItem, NotificationsResponse
 
@@ -124,6 +129,14 @@ _MENTIONS = (
     "WHERE c.deleted_at IS NULL AND c.author IS DISTINCT FROM %s AND c.body ~* %s "
     "AND c.created_at > clock_timestamp() - interval '30 days' "
     "ORDER BY c.created_at DESC LIMIT %s"
+)
+
+_AUTOPILOT = (
+    "SELECT id, opportunity_id, kind, targets, sender, sent_at AS at "
+    "FROM lakespace_meta.query_autopilot_handoffs "
+    "WHERE recipient = %s AND sender IS DISTINCT FROM %s "
+    "AND sent_at > clock_timestamp() - interval '30 days' "
+    "ORDER BY sent_at DESC LIMIT %s"
 )
 
 _PERMISSION = {"edit": "You can edit.", "view": "You can view.", "owner": "You own it now."}
@@ -229,6 +242,19 @@ def _mention_item(row: dict[str, Any]) -> NotificationItem:
     )
 
 
+def _autopilot_item(row: dict[str, Any]) -> NotificationItem:
+    return NotificationItem(
+        id=f"autopilot:{row['id']}",
+        kind="autopilot",
+        title=f"{row['sender']} sent you a suggestion: "
+        f"{suggestion_title(str(row['kind']), list(row.get('targets') or []))}",
+        source="Autopilot",
+        detail="it changes a query you run",
+        at=row["at"],
+        target_id=str(row["opportunity_id"]),
+    )
+
+
 def mention_pattern(principal: str) -> str:
     """``@name`` as a whole name, for a PostgreSQL regular expression.
 
@@ -297,6 +323,11 @@ async def feed(user: dict) -> NotificationsResponse:
                 _MENTIONS, (actor.principal, mention_pattern(actor.principal), LIMIT)
             )
         ).fetchall()
+        suggestions = await (
+            await scope.connection.execute(
+                _AUTOPILOT, (actor.principal, actor.principal, LIMIT)
+            )
+        ).fetchall()
     items = [_task_item(dict(row)) for row in tasks] + [_share_item(dict(row)) for row in shares]
     items += [_agent_item(dict(row)) for row in agents]
     items += [_alert_item(dict(row)) for row in alerts]
@@ -304,6 +335,7 @@ async def feed(user: dict) -> NotificationsResponse:
     items += [_access_item(dict(row)) for row in access]
     items += [_run_item(dict(row)) for row in runs]
     items += [_mention_item(dict(row)) for row in mentions]
+    items += [_autopilot_item(dict(row)) for row in suggestions]
     items.sort(key=lambda item: item.at, reverse=True)
     items = items[:LIMIT]
     through, ids = _read_state(await read_value(actor, actor.principal, READ_KEY))

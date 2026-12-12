@@ -10,7 +10,7 @@ import { AgentToolsConfig } from "./configuration-tools";
 import { agentVersionsApi } from "../api";
 import { toAgentDraft } from "./agent-draft";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -199,10 +199,6 @@ function DetailsConfig({ draft, set }: { draft: AgentCreateInput; set: SetDraft 
   );
 }
 
-
-
-
-
 function SkillsConfig({
   draft,
   set,
@@ -237,75 +233,72 @@ function SkillsConfig({
   };
 
   return (
-    <div className="max-w-3xl space-y-3">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium">Skills</p>
-          <p className="text-xs text-muted-foreground">
-            A skill that is on loads only when a question needs it.
+    <Card>
+      <CardHeader>
+        <CardTitle>Skills</CardTitle>
+        <CardDescription>A skill that is on loads only when a question needs it.</CardDescription>
+        <CardAction className="self-center">
+          <Button asChild size="sm" variant="ghost">
+            <Link to="/agents/skills">Manage in Skill Registry</Link>
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        {skillsQuery.isLoading ? (
+          <Skeleton className="h-24 w-full" />
+        ) : skills.length === 0 ? (
+          <p className="type-caption text-muted-foreground">
+            No skills yet. Add one in the Skill Registry.
           </p>
-        </div>
-        <Button asChild size="sm" variant="ghost">
-          <Link to="/agents/skills">Manage in Skill Registry</Link>
-        </Button>
-      </div>
-      {skillsQuery.isLoading ? (
-        <Skeleton className="h-24 w-full" />
-      ) : skills.length === 0 ? (
-        <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          No skills yet. Add one in the Skill Registry.
-        </p>
-      ) : (
-        <div className="divide-y rounded-xl border">
-          {skills.map((skill) => {
-            // An agent with ML tools always has the ML playbook on demand
-            // (agents.service), so its switch stays on.
-            const automatic =
-              skill.name === "native-ml" &&
-              (draft.default_tools ?? []).includes("ml_execute");
-            const on =
-              automatic ||
-              (draft.default_skills ?? []).includes(skill.name) ||
-              (draft.discoverable_skills ?? []).includes(skill.name);
-            const id = `skill-${skill.skill_id}`;
-            return (
-              <div
-                key={skill.skill_id}
-                className="flex items-start justify-between gap-4 px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label htmlFor={id} className="font-mono text-xs font-medium">
-                      {skill.name}
-                    </label>
-                    <Badge variant="outline">
-                      {skill.source === "builtin" ? "Platform" : "User"}
-                    </Badge>
+        ) : (
+          <div className="divide-y divide-border-subtle rounded-lg border">
+            {skills.map((skill) => {
+              // An agent with ML tools always has the ML playbook on demand
+              // (agents.service), so its switch stays on.
+              const automatic =
+                skill.name === "native-ml" &&
+                (draft.default_tools ?? []).includes("ml_execute");
+              const on =
+                automatic ||
+                (draft.default_skills ?? []).includes(skill.name) ||
+                (draft.discoverable_skills ?? []).includes(skill.name);
+              const id = `skill-${skill.skill_id}`;
+              return (
+                <div
+                  key={skill.skill_id}
+                  className="flex items-center justify-between gap-4 px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label htmlFor={id} className="type-mono text-foreground">
+                        {skill.name}
+                      </label>
+                      <Badge variant="outline">
+                        {skill.source === "builtin" ? "Platform" : "User"}
+                      </Badge>
+                    </div>
+                    {skill.description || automatic ? (
+                      <p className="mt-0.5 type-caption text-muted-foreground">
+                        {automatic
+                          ? "Always on for this agent because it uses ML."
+                          : skill.description}
+                      </p>
+                    ) : null}
                   </div>
-                  {skill.description ? (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {skill.description}
-                    </p>
-                  ) : null}
-                  {automatic ? (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Always on for this agent because it uses ML.
-                    </p>
-                  ) : null}
+                  <Switch
+                    id={id}
+                    className="shrink-0"
+                    checked={on}
+                    disabled={automatic}
+                    onCheckedChange={(checked) => toggle(skill.name, checked)}
+                  />
                 </div>
-                <Switch
-                  id={id}
-                  className="mt-0.5 shrink-0"
-                  checked={on}
-                  disabled={automatic}
-                  onCheckedChange={(checked) => toggle(skill.name, checked)}
-                />
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

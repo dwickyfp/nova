@@ -203,6 +203,7 @@ impl LakeSpaceParser {
         let (tokens, type_refs) = rewrite_complex_types(&self.dialect, tokens)?;
         let tokens = rewrite_offset_durations(tokens);
         let (tokens, stage_reads) = rewrite_stage_reads(&self.dialect, tokens)?;
+        let tokens = rewrite_merge_by_name(tokens)?;
         let mut parser = Parser::new(&self.dialect).with_tokens_with_locations(tokens);
         let mut out = Vec::new();
         loop {
@@ -377,7 +378,8 @@ fn normalize_names(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan> {
 
 impl ParsedStatement {
     /// Canonical LakeSpace SQL for the statement: its display with complex-type
-    /// references written back as LakeSpace types.
+    /// references written back as LakeSpace types and `MERGE`'s wildcard
+    /// actions as `ALL BY NAME`.
     pub fn to_sql(&self) -> String {
         let mut sql = self.statement.to_string();
         for (i, t) in self.type_refs.iter().enumerate().rev() {
@@ -385,6 +387,14 @@ impl ParsedStatement {
         }
         for (i, r) in self.stage_reads.iter().enumerate().rev() {
             sql = sql.replace(&format!("{STAGE_PREFIX}{i}"), &r.to_string());
+        }
+        if let crate::ast::Statement::Dml(dml) = &self.statement
+            && matches!(dml.as_ref(), sqlparser::ast::Statement::Merge(_))
+        {
+            // The upstream wildcard forms stand for `ALL BY NAME`.
+            sql = sql
+                .replace(" THEN UPDATE SET *", " THEN UPDATE ALL BY NAME")
+                .replace(" THEN INSERT *", " THEN INSERT ALL BY NAME");
         }
         sql
     }
@@ -549,6 +559,76 @@ fn rewrite_offset_durations(mut tokens: Vec<TokenWithSpan>) -> Vec<TokenWithSpan
         i += 1;
     }
     tokens
+}
+
+/// `MERGE ... THEN UPDATE ALL BY NAME` and `THEN INSERT ALL BY NAME`
+/// (dml.md §4) reach the upstream AST as its wildcard forms, `UPDATE SET *`
+/// and `INSERT *`, which no LakeSpace statement can spell: a written `*`
+/// there is refused with the LakeSpace form as its hint. [`ParsedStatement::to_sql`]
+/// writes the LakeSpace form back.
+fn rewrite_merge_by_name(mut tokens: Vec<TokenWithSpan>) -> Result<Vec<TokenWithSpan>> {
+    let mut i = 0;
+    while i < tokens.len() {
+        let action = if is_word(&tokens[i], "UPDATE") {
+            Some(true)
+        } else if is_word(&tokens[i], "INSERT") {
+            Some(false)
+        } else {
+            None
+        };
+        let after_then = (0..i)
+            .rev()
+            .find(|&p| !is_ws(&tokens[p]))
+            .is_some_and(|p| is_word(&tokens[p], "THEN"));
+        if let (Some(update), true) = (action, after_then) {
+            let next = |from: usize| next_non_ws(&tokens, from);
+            let mut star = next(i + 1);
+            if update && star.is_some_and(|s| is_word(&tokens[s], "SET")) {
+                star = star.and_then(|s| next(s + 1));
+            }
+            if let Some(s) = star.filter(|&s| tokens[s].token == Token::Mul) {
+                let (written, canonical) = if update {
+                    ("update set *", "UPDATE ALL BY NAME")
+                } else {
+                    ("insert *", "INSERT ALL BY NAME")
+                };
+                return Err(LakeSpaceError::new(
+                    ErrorCode::SynonymNotAllowed,
+                    format!("{written} is not LakeSpace SQL"),
+                )
+                .with_hint(format!("use {canonical}"))
+                .at(location(&tokens[s])));
+            }
+            let all = next(i + 1).filter(|&a| is_word(&tokens[a], "ALL"));
+            let by = all
+                .and_then(|a| next(a + 1))
+                .filter(|&b| is_word(&tokens[b], "BY"));
+            let name = by
+                .and_then(|b| next(b + 1))
+                .filter(|&n| is_word(&tokens[n], "NAME"));
+            if let (Some(all), Some(name)) = (all, name) {
+                let span = Span::new(tokens[all].span.start, tokens[name].span.end);
+                let mut with = vec![];
+                if update {
+                    with.push(TokenWithSpan {
+                        token: Token::Word(Word {
+                            value: "SET".into(),
+                            quote_style: None,
+                            keyword: sqlparser::keywords::Keyword::SET,
+                        }),
+                        span,
+                    });
+                }
+                with.push(TokenWithSpan {
+                    token: Token::Mul,
+                    span,
+                });
+                tokens.splice(all..=name, with);
+            }
+        }
+        i += 1;
+    }
+    Ok(tokens)
 }
 
 /// Replaces each stage read as a table, `@stage[/path] [(FORMAT => (...))]`

@@ -20,10 +20,25 @@
 
 .sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[data-active="true"],
 .sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[aria-current] {
-  background: var(--sidebar-active);
-  box-shadow: var(--sidebar-active-shadow);
+  /* A lake bar at the left edge on a quiet fill, no raised white pill. */
+  position: relative;
+  background: var(--sidebar-accent);
   color: var(--foreground);
   font-weight: 500;
+}
+
+.sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[data-active="true"]::before,
+.sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[aria-current]::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 3px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent-lake);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
 .sidebar-navigation-material .sidebar-navigation-item[data-active="true"] svg,
@@ -195,54 +210,6 @@ input:-webkit-autofill:active {
   to {
     height: 0;
     opacity: 0;
-  }
-}
-
-/* Main sidebar group. Opening and closing ease the height and opacity over
-   180 ms instead of snapping; the chevron turns over the same time. Radix
-   keeps the closing content mounted until this animation ends. */
-.lakespace-nav-group {
-  overflow: hidden;
-}
-.lakespace-nav-group[data-state="open"] {
-  animation: lakespace-nav-group-open 180ms ease-out;
-}
-.lakespace-nav-group[data-state="closed"] {
-  animation: lakespace-nav-group-close 180ms ease-out;
-}
-.lakespace-nav-group-chevron {
-  transition: rotate 180ms ease-out;
-}
-
-@keyframes lakespace-nav-group-open {
-  from {
-    height: 0;
-    opacity: 0;
-  }
-  to {
-    height: var(--radix-collapsible-content-height);
-    opacity: 1;
-  }
-}
-
-@keyframes lakespace-nav-group-close {
-  from {
-    height: var(--radix-collapsible-content-height);
-    opacity: 1;
-  }
-  to {
-    height: 0;
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lakespace-nav-group[data-state="open"],
-  .lakespace-nav-group[data-state="closed"] {
-    animation: none;
-  }
-  .lakespace-nav-group-chevron {
-    transition: none;
   }
 }
 

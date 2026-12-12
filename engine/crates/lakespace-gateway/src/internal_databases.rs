@@ -15,8 +15,16 @@
 //! repeated create finishes an interrupted one), serves the database, and
 //! sets the row `ready`. A gateway serves the `ready` rows when it starts
 //! and reads the table again every [`REFRESH`], so the databases other
-//! gateways made are served too. A database stays served until the process
-//! ends ([`Sources`]).
+//! gateways made are served too.
+//!
+//! `DROP DATABASE` sets the row `dropping` before anything in the database
+//! goes (migration `0039_internal_database_drop.sql`); the session then
+//! drops its schemas, and the drop removes the catalog's roles, the catalog
+//! and the row, in that order, and stops serving it. Each step accepts what
+//! is gone already, so a repeated drop finishes an interrupted one; a
+//! `dropping` row is served until then, and its name is not taken by a
+//! create. A gateway stops serving a database whose row is gone at its next
+//! refresh.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -68,6 +76,8 @@ pub struct InternalCatalog {
     table: String,
     served: Sources,
     names: std::sync::RwLock<Vec<String>>,
+    /// Internal databases this process stopped serving and serves no more.
+    dropped: std::sync::RwLock<std::collections::BTreeSet<String>>,
     /// The role that created each internal database, by name.
     owners: std::sync::RwLock<BTreeMap<String, String>>,
     added: AddedProfiles,
@@ -177,6 +187,7 @@ impl InternalCatalog {
             table: "lakespace_engine.internal_databases".to_owned(),
             served,
             names: std::sync::RwLock::new(vec![]),
+            dropped: std::sync::RwLock::new(std::collections::BTreeSet::new()),
             owners: std::sync::RwLock::new(BTreeMap::new()),
             added,
             profiles,
@@ -201,10 +212,11 @@ impl InternalCatalog {
         })
     }
 
-    /// Serves every `ready` internal database not served yet.
+    /// Serves every `ready` (or `dropping`) internal database not served
+    /// yet, and stops serving one whose row is gone (dropped elsewhere).
     pub async fn refresh(&self) {
         let sql = format!(
-            "SELECT database_name, warehouse, owner_role FROM {} WHERE state = 'ready' ORDER BY 1",
+            "SELECT database_name, warehouse, owner_role, state FROM {} ORDER BY 1",
             self.table
         );
         let rows = match self.client.lock().await.query(&sql, &[]).await {
@@ -214,12 +226,19 @@ impl InternalCatalog {
                 return;
             }
         };
+        let mut recorded = std::collections::BTreeSet::new();
         for row in rows {
-            let (Ok(name), Ok(warehouse)) =
-                (row.try_get::<_, String>(0), row.try_get::<_, String>(1))
-            else {
+            let (Ok(name), Ok(warehouse), Ok(state)) = (
+                row.try_get::<_, String>(0),
+                row.try_get::<_, String>(1),
+                row.try_get::<_, String>(3),
+            ) else {
                 continue;
             };
+            recorded.insert(name.clone());
+            if state == "creating" {
+                continue;
+            }
             if let Ok(Some(owner)) = row.try_get::<_, Option<String>>(2) {
                 self.record_owner(&name, &owner);
             }
@@ -230,6 +249,27 @@ impl InternalCatalog {
                 log::warn!("internal database {name} cannot be served yet");
             }
         }
+        let served = self.names.read().map(|n| n.clone()).unwrap_or_default();
+        for name in served.iter().filter(|n| !recorded.contains(*n)) {
+            self.stop_serving(name);
+        }
+    }
+
+    /// Stops serving the dropped database `name` in this process.
+    fn stop_serving(&self, name: &str) {
+        if let Ok(mut names) = self.names.write() {
+            names.retain(|n| n != name);
+        }
+        if let Ok(mut dropped) = self.dropped.write() {
+            dropped.insert(name.to_owned());
+        }
+        if let Ok(mut owners) = self.owners.write() {
+            owners.remove(name);
+        }
+        if let Ok(mut added) = self.added.write() {
+            added.remove(&profile_name(name));
+        }
+        self.served.remove(name);
     }
 
     /// The database's configuration: the template's, with its own catalog
@@ -280,6 +320,9 @@ impl InternalCatalog {
         .await
         .map_err(|_| unavailable(&format!("reach the catalog of database {name}")))?;
         self.served.insert(name.to_owned(), Arc::new(source));
+        if let Ok(mut dropped) = self.dropped.write() {
+            dropped.remove(name);
+        }
         if let Ok(mut names) = self.names.write()
             && !names.iter().any(|n| n == name)
         {
@@ -444,6 +487,40 @@ impl InternalCatalog {
     }
 }
 
+impl InternalCatalog {
+    /// One management removal; what is gone already is success.
+    async fn remove(&self, path: &str, token: &str) -> Result<()> {
+        let url = format!("{}{path}", self.settings.management_uri);
+        let response = self
+            .request(reqwest::Method::DELETE, &url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|_| unavailable("reach its management service"))?;
+        let status = response.status();
+        if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        Err(LakeSpaceError::new(
+            ErrorCode::StorageUnavailable,
+            format!("the internal catalog refused to remove the database (HTTP {status})"),
+        ))
+    }
+
+    /// The warehouse of the `dropping` row of `name`; `None` when there is
+    /// no such row.
+    async fn dropping(&self, name: &str) -> Result<Option<String>> {
+        let sql = format!(
+            "SELECT warehouse FROM {} WHERE database_name = $1 AND state = 'dropping'",
+            self.table
+        );
+        match self.client.lock().await.query_opt(&sql, &[&name]).await {
+            Ok(row) => Ok(row.and_then(|r| r.try_get::<_, String>(0).ok())),
+            Err(_) => Err(unavailable("read the database")),
+        }
+    }
+}
+
 /// `application/x-www-form-urlencoded` encoding of one value.
 fn form_value(value: &str) -> String {
     value
@@ -503,6 +580,70 @@ impl InternalDatabases for InternalCatalog {
 
     fn owner(&self, database: &str) -> Option<String> {
         self.owners.read().ok()?.get(database).cloned()
+    }
+
+    fn dropped(&self, database: &str) -> bool {
+        !self.is_internal(database)
+            && self
+                .dropped
+                .read()
+                .is_ok_and(|dropped| dropped.contains(database))
+    }
+
+    async fn begin_drop(&self, database: &str) -> Result<()> {
+        let _one = self.creating.lock().await;
+        let sql = format!(
+            "UPDATE {} SET state = 'dropping' WHERE database_name = $1 \
+             AND state IN ('ready', 'dropping') RETURNING state",
+            self.table
+        );
+        let marked = self
+            .client
+            .lock()
+            .await
+            .query_opt(&sql, &[&database])
+            .await
+            .map_err(|_| unavailable("record the drop of the database"))?;
+        if marked.is_some() {
+            return Ok(());
+        }
+        // Gone, or being created: neither is dropped here.
+        self.refresh().await;
+        Err(LakeSpaceError::new(
+            ErrorCode::ObjectNotFound,
+            format!("database {database} does not exist"),
+        ))
+    }
+
+    async fn finish_drop(&self, database: &str) -> Result<()> {
+        let _one = self.creating.lock().await;
+        let Some(warehouse) = self.dropping(database).await? else {
+            // Finished by another gateway: only stop serving it here.
+            self.stop_serving(database);
+            return Ok(());
+        };
+        let token = self.admin_token().await?;
+        for role in &self.settings.catalog_roles {
+            self.remove(
+                &format!("/catalogs/{warehouse}/catalog-roles/{}", role.catalog_role),
+                &token,
+            )
+            .await?;
+        }
+        self.remove(&format!("/catalogs/{warehouse}"), &token)
+            .await?;
+        let sql = format!(
+            "DELETE FROM {} WHERE database_name = $1 AND state = 'dropping'",
+            self.table
+        );
+        self.client
+            .lock()
+            .await
+            .execute(&sql, &[&database])
+            .await
+            .map_err(|_| unavailable("remove the database's record"))?;
+        self.stop_serving(database);
+        Ok(())
     }
 }
 

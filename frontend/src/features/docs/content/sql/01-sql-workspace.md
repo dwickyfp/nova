@@ -173,7 +173,12 @@ or `USE ROLE analyst`. You can always name a table in full instead, as
 
 ## Run SQL
 
-1. Type or paste SQL in the editor.
+1. Type or paste SQL in the editor. As you type, one list of suggestions
+   opens under the word: tables and views, columns of the tables in your
+   query, functions, and the statements and keywords LakeSpace SQL accepts,
+   each listed once. The panel beside the list shows a table's columns or
+   what a function does. Press the arrow keys to move, **Tab** or **Enter**
+   to insert, and **Esc** to close it. Running the query closes it too.
 2. Click **Run** (or press **Ctrl+Enter**, **Cmd+Enter** on a Mac). LakeSpace runs
    the statement under your cursor, or the text you have selected.
 3. The arrow next to **Run** (**More ways to run**) also has **Run selection**
@@ -224,7 +229,7 @@ Below the editor are the results panel and the **Query history** panel.
 | --- | --- |
 | **Results** | The rows returned, with the row count and time. A small bar after the time shows how the time split between preparing the query (**Compile**) and running it (**Execute**); point at it to see the numbers. **Table** and **Chart** switch between the rows and a chart. The chart's settings sit on its left: **Chart type** (column, bar, line, area, scatter or pie), **X axis** (dates show their step, such as **Week**), **Y axis** with how to combine values (**Sum**, **Average**, **Count**, **Min**, **Max**, **Median** or **None**) and **Add series** (the next number column, or the same column combined another way, such as **Average** next to **Sum**; with **Group by**, each group gets one series per measure), **Group by** (it says how many values are shown, such as **2 of 6 values**), **Sort**, **Stack bars** and **Value labels**. The chart uses the rows the filters keep, and the row count follows them. In Chart view the toolbar adds **Download chart as image** and **Maximize results**. Each column header shows the column's type and, under it, the range of its values; decimal columns keep their decimal places. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Filter values...**, **Chart this column**, **Format** (number columns: **Number**, **Percent**, or money in a currency such as **US dollar ($)**), **Copy column**, **Copy name**, and **Hide column**. A format shows in the table and on the chart's axis, labels and tooltip, for example **$400k**. Formats are kept per SQL file in this browser. The search icon finds rows that contain some text, and the columns icon shows or hides columns. Filters appear as chips above the table; a date filter that keeps one whole quarter reads like **ORDER_WEEK Q3 2026**. Click **x** on a chip to remove it. Search, filters and hidden columns only narrow the rows already returned; they do not run the query again. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
 | **Query details** | The last run: its query ID, status, the role it ran as, the database, when it started and the rows returned. **Where the time went** splits the time into **Compile**, **Execute** and **Read rows**, and shows **Queue** (the wait for a place in the workload pool) when the engine reports it. When the engine reports them, the run's **Rows scanned**, **Data read** and **Peak memory** appear under it; otherwise you see the rows, columns, total time and statement type. **Open query profile** lists what the engine recorded for the run: its state, pool, start and end, rows scanned, estimated rows, data read and peak memory. Runs the engine kept no record of show **No profile for this run**. **Copy query ID** copies the ID; **Ask Astro why** asks the assistant about the run. |
-| **Query history** | Queries you ran, newest first. Click **Close query history** (the **x** in its header) to give the results the room; **Show query history** in the **File menu** brings it back. On a narrow window the history stays open. **This file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A dot shows whether each one succeeded. Click a query to load it into the editor; **Copy SQL** copies it and **Re-run query** runs it again. |
+| **Query history** | Queries you ran, newest first. The **−** in its header collapses the list to its header and **+** opens it again. To give the results the room, choose **Hide query history** in the **File menu**; **Show query history** in the same menu brings it back. On a narrow window the history stays open. **This file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A dot shows whether each one succeeded. A statement that failed keeps its text, also when LakeSpace could not read it (a syntax error); a value such as a password is shown as `***`. Click a query to load it into the editor; **Copy SQL** copies it and **Re-run query** runs it again. |
 
 The worksheet returns as many rows per statement as the **Row limit** under
 **More ways to run** allows: 1,000 unless you change it, and never more than
@@ -335,6 +340,12 @@ finance_db?** **Allow for this chat** lets Astro read that database again in
 this chat, as the same role, without asking. A query that reads another
 database, or runs after you switch role, asks again. The option shows only for
 read-only queries.
+
+An approval card waits for one answer. Clicking **Allow** or **Deny** again
+has no further effect, and the query never runs twice. If you close the chat,
+lose the connection or wait about five minutes, the request expires and the
+query does not run; ask Astro again. A password or file asked for on the card
+is used for that one action and is not saved.
 
 The choice belongs to that chat only; a new chat starts at **Need approval**.
 Statements that change data, switch your role or change a file always ask,

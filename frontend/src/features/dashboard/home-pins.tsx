@@ -4,6 +4,7 @@ import { ChevronRight, Pin, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { LoadErrorCard } from "@/components/ui/load-error-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Pinnable, PinTone } from "./home-pinnables";
 import { MAX_PINS, samePin, usePins, useSavePins, type Pin as PinRef, type PinKind } from "./home-api";
@@ -35,6 +36,11 @@ export function PinnedCard({ pinnables, loading }: { pinnables: Pinnable[]; load
       </div>
       {pins.isLoading || (loading && pinned.length === 0 && (pins.data?.items.length ?? 0) > 0) ? (
         <p className="px-0 py-2 type-caption text-muted-foreground">Loading your pins…</p>
+      ) : pins.isError ? (
+        // Not the empty invitation: the pins exist, they did not load.
+        <LoadErrorCard title="Pins could not load" onRetry={() => void pins.refetch()} healthLink={false}>
+          Your pins are safe. Try again in a moment.
+        </LoadErrorCard>
       ) : pinned.length === 0 ? (
         <p className="py-2 type-caption text-muted-foreground">
           Pin files, dashboards, agents and semantic views you open often. Use + to add one.
@@ -124,7 +130,7 @@ function PinPicker({ pinnables }: { pinnables: Pinnable[] }) {
       }}
     >
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Pin an item" className="text-muted-foreground">
+        <Button variant="ghost" size="icon-sm" aria-label="Pin an item" className="text-muted-foreground max-lg:-my-[11px] max-lg:-me-2.5 max-lg:size-11">
           <Plus className="size-4" />
         </Button>
       </PopoverTrigger>

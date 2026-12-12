@@ -1,3 +1,4 @@
+import { formatDuration } from "@/lib/format";
 /**
  * L4 / L5 / L9 run trace: what the agent did for one answer, drawn as the
  * designed "Thinking" block and tool cards (generator `studio_chat.mjs`:
@@ -53,17 +54,9 @@ import type { RailStep } from "./thought-turn";
 
 // ── Words ──────────────────────────────────────────────────────
 
-/** "0.4 s", "6 s", "1 min 12 s": the design's spaced units. */
+/** "0.4 s", "6 s", "1m 12s": the shared duration format. */
 export function formatSeconds(ms: number): string {
-  const seconds = Math.max(0, ms) / 1000;
-  if (seconds < 10) {
-    const fixed = seconds.toFixed(1);
-    return `${fixed.endsWith(".0") ? fixed.slice(0, -2) : fixed} s`;
-  }
-  if (seconds <= 60) return `${Math.round(seconds)} s`;
-  const whole = Math.round(seconds);
-  const rest = whole % 60;
-  return rest ? `${Math.floor(whole / 60)} min ${rest} s` : `${Math.floor(whole / 60)} min`;
+  return formatDuration(Math.max(0, ms));
 }
 
 type ToolKind = "query" | "skill" | "chart" | "search" | "calc" | "file" | "read" | "propose" | "make" | "other";

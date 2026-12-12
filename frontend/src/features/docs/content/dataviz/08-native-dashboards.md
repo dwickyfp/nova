@@ -57,6 +57,25 @@ beside the dashboard. While you edit, the dashboard header comes back.
    shared.
 3. The editor opens on the **Canvas** tab.
 
+## Delete a dashboard
+
+Only a dashboard's owner can delete it; the **Delete** action is not shown to
+anyone else, including people who can edit it.
+
+1. On the **Dashboards** list, open the dashboard card's **…** menu and choose
+   **Delete**. In an open dashboard on a phone or a tablet, **Delete** is at the
+   bottom of the **…** (**More actions**) menu.
+2. Read the confirmation and click **Delete dashboard**, or **Cancel** to keep
+   it.
+
+The dashboard, its pages and its published version are removed for everyone
+who could open it. The charts and datasets it used stay. Deleting cannot be
+undone and is recorded in [Audit](/docs/access-control/audit). After a delete
+from an open dashboard, LakeSpace returns to the **Dashboards** list.
+
+If someone changed the dashboard since you opened it, LakeSpace says *This
+dashboard changed since you opened it* and keeps it; reload it and try again.
+
 ## Add a dataset
 
 1. Click the **Data** tab, then **Add dataset** and **New dataset**.

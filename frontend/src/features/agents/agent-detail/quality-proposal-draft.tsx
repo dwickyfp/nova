@@ -40,7 +40,7 @@ export function QualityProposalDraft({
         </p>
         <Button
           variant="outline"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           onClick={() => void query.refetch()}
         >
           Reload draft base
@@ -69,7 +69,7 @@ export function QualityProposalDraft({
             {proposal.application.view_id}.
           </p>
           {proposal.application.view_id && (
-            <Button asChild variant="outline" className="min-h-11">
+            <Button asChild variant="outline" className="max-sm:min-h-11">
               <Link
                 to="/semantic-views/$viewId"
                 params={{ viewId: proposal.application.view_id }}
@@ -80,7 +80,7 @@ export function QualityProposalDraft({
           )}
         </div>
       )}
-      <Button variant="outline" className="min-h-11" onClick={onClose}>
+      <Button variant="outline" className="max-sm:min-h-11" onClick={onClose}>
         Close applied proposal
       </Button>
     </div>
@@ -182,7 +182,7 @@ function ProposalDraftForm({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           variant="outline"
           disabled={save.isPending}
           onClick={onClose}
@@ -191,7 +191,7 @@ function ProposalDraftForm({
         </Button>
         <Button
           type="submit"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={!changed || save.isPending}
         >
           {save.isPending

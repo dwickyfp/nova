@@ -1,5 +1,7 @@
 # LakeSpace Roadmap — Snowflake Parity, Phased Execution, and Open-Source Integration
 
+> **Superseded on 2026-12-07 for every StarRocks-based item.** This plan wraps StarRocks and Ranger, which W5 removed. Where the Rust engine now covers an item: masking and row access policies (#3, #4) are policy store policies; warehouses/resource groups (#16) are gateway pools; backup and time travel (#7) are `lakespace-dr` and Iceberg time travel; #11 and #17 do not apply. MLflow (#13), tagging (#5) and external secrets (#1) are not built; see [decisions](roadmap/DECISIONS_2026-12-11.md). The rows below are the record of the 2026-09-18 plan.
+
 > **Status:** approved for execution by the Team Lead (autopilot `288b503a`) on 2026-09-18.
 > **Owner:** LakeSpace DW Research & Roadmap. Decisions are recorded; this document is the
 > artifact the team executes against.

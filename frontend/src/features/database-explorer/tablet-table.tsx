@@ -119,10 +119,14 @@ function TabletInsights({ catalog, detail }: { catalog: string; detail: TableDet
           ) : null}
         </TabletCard>
         <TabletCard title='Storage and writes'>
-          <div className='flex gap-4'>
-            <SmallFigure label='Rows' value={detail.row_count != null ? compactCount(detail.row_count, true) : '—'} />
-            <SmallFigure label='Size' value={detail.data_size ? formatBytes(detail.data_size) : '—'} />
-          </div>
+          {detail.row_count == null && detail.data_size == null ? (
+            <Quiet>Row count and size are not reported yet.</Quiet>
+          ) : (
+            <div className='flex gap-4'>
+              <SmallFigure label='Rows' value={detail.row_count != null ? compactCount(detail.row_count, true) : '—'} />
+              <SmallFigure label='Size' value={detail.data_size ? formatBytes(detail.data_size) : '—'} />
+            </div>
+          )}
           {writes.length ? <WritesChart values={writes} /> : null}
         </TabletCard>
       </div>

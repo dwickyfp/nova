@@ -77,30 +77,38 @@ def test_other_callers_keep_running_read_only_calls() -> None:
     assert needs_tool_consent(QueryExecuteTool(), "read_only", _thread()) is False
 
 
+def _signed_in(username: str) -> dict:
+    return {
+        "username": username, "session_id": "session-" + username,
+        "active_role": "analyst", "roles": ["analyst"],
+        "assigned_roles": ["analyst"], "security_context_version": 1,
+    }
+
+
 @pytest.mark.asyncio
 async def test_the_approval_checkbox_allows_read_only_for_this_chat_only(monkeypatch) -> None:
+    from app.modules.assistant.consent import ConsentBroker
+
     mine, other = _thread("ask"), AssistantThread(thread_id="t2", user_name="alice", title="Other")
     other.consent.read_only_mode = "ask"
     threads = {"t1": mine, "t2": other}
-    resolved: list[object] = []
-    broker = SimpleNamespace(
-        owner_of=lambda call_id, user: ("t1", "alice"),
-        secure_fields_of=lambda call_id: (),
-        upload_required_of=lambda call_id: False,
-        resolve=lambda call_id, decision, user: resolved.append(decision) or True,
-    )
+    broker = ConsentBroker()
     store = SimpleNamespace(get=lambda thread_id, user_name: threads.get(thread_id))
     monkeypatch.setattr(assistant_router, "consent_broker", broker)
     monkeypatch.setattr(assistant_router, "thread_store", store)
+    future = broker.open(
+        "c1", thread_id="t1", user=_signed_in("alice"),
+        on_grant=assistant_router.consent_grant("t1", "alice", frozenset()),
+    )
 
     response = await assistant_router.resolve_tool_call(
         "c1",
         ConsentDecisionRequest(decision="allow_once", always_allow_read_only=True),
-        user={"username": "alice"},
+        user=_signed_in("alice"),
     )
 
     assert response.status == "approved"
-    assert resolved == [True]
+    assert await future is True
     assert mine.consent.read_only_mode == "allow"
     assert other.consent.read_only_mode == "ask"
     assert needs_tool_consent(QueryExecuteTool(), "destructive", mine) is True
@@ -108,20 +116,27 @@ async def test_the_approval_checkbox_allows_read_only_for_this_chat_only(monkeyp
 
 @pytest.mark.asyncio
 async def test_a_foreign_call_cannot_change_the_mode(monkeypatch) -> None:
+    from app.modules.assistant.consent import ConsentBroker
+
     mine = _thread("ask")
-    broker = SimpleNamespace(owner_of=lambda call_id, user: ("t1", "bob"))
+    broker = ConsentBroker()
     monkeypatch.setattr(assistant_router, "consent_broker", broker)
     monkeypatch.setattr(
         assistant_router, "thread_store", SimpleNamespace(get=lambda *a, **k: mine)
+    )
+    broker.open(
+        "c1", thread_id="t1", user=_signed_in("bob"),
+        on_grant=assistant_router.consent_grant("t1", "bob", frozenset()),
     )
     with pytest.raises(HTTPException) as refused:
         await assistant_router.resolve_tool_call(
             "c1",
             ConsentDecisionRequest(decision="allow_once", always_allow_read_only=True),
-            user={"username": "alice"},
+            user=_signed_in("alice"),
         )
     assert refused.value.status_code == 404
     assert mine.consent.read_only_mode == "ask"
+    broker.cancel_all()
 
 
 def test_a_call_purpose_is_redacted_and_bounded() -> None:

@@ -116,6 +116,13 @@ The person sees the new role after they sign out and sign in again.
 On the user's detail page, open the **...** menu on a role row and click
 **Revoke role**. The confirmation names the role and the user's default role.
 
+The change reaches people who are already signed in at their next action. If
+they were working under the role you took away, they choose another of their
+roles before they continue; a query already running finishes. Taking a role
+away from another role, or deleting a role that other roles include, reaches
+everyone who holds those roles the same way. A SQL client already connected
+with a password keeps its role until it reconnects.
+
 Or in SQL:
 
 ```sql
@@ -126,7 +133,7 @@ REVOKE DOCS_QA_ACL_VIEWER FROM USER docs_qa_acl_user;
 
 1. Open the **...** menu and click **Reset password**, or open the user and
    click **Reset password** at the top right.
-2. Enter the **New password** and **Confirm password**. Use at least 12 characters including a number.
+2. Enter the **New password** and **Confirm password**. Use at least 12 characters including a number. The new password can't be one of the user's last three passwords; if it is, LakeSpace says *Choose a password that is not one of the last three for this account*.
 3. Leave **Ask … to choose a new one at next Console sign-in** on to prompt the person to choose their own password.
 4. Click **Reset password**. Their new password replaces the old one. The reset signs them out of Console, LakeStudio and notebooks. Running queries finish.
 

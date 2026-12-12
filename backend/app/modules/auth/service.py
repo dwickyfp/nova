@@ -76,7 +76,10 @@ class AuthService:
         credential_epoch = await session_store.credential_epoch(username)
         if credential_epoch.startswith("pending:"):
             raise InvalidCredentialsError()
-        return await self._login_lakespace(username, password, credential_epoch)
+        # Read before the store is, so a role change that commits during
+        # sign-in leaves the new session to re-read its roles.
+        role_epoch = await session_store.role_epoch(username)
+        return await self._login_lakespace(username, password, credential_epoch, role_epoch)
 
     async def switch_role(self, session_id: str, requested_role: str) -> dict:
         session = await session_store.get(session_id)
@@ -187,7 +190,9 @@ class AuthService:
             logger.warning("Sign-in check failed: engine unavailable")
             raise SignInUnavailableError() from None
 
-    async def _login_lakespace(self, username: str, password: str, credential_epoch: str) -> dict:
+    async def _login_lakespace(
+        self, username: str, password: str, credential_epoch: str, role_epoch: str = "0",
+    ) -> dict:
         user = await self._lakespace_sign_in(username, password)
         roles = sorted(session_role(role) for role in user.roles)
         default_role = session_role(user.default_role)
@@ -207,6 +212,7 @@ class AuthService:
             default_role=default_role,
             active_role=default_role,
             credential_epoch=credential_epoch,
+            role_epoch=role_epoch,
         )
         if not user.must_change_password:
             try:
@@ -248,18 +254,18 @@ class AuthService:
         wanted = session_role(fold_role(requested_role.strip()))
         if wanted not in roles:
             raise InvalidCredentialsError("Role is not granted to this user")
-        try:
-            current = SecurityContext.from_session(session)
-        except SecurityContextError:
-            raise InvalidCredentialsError("Session expired") from None
-        # The gateway confirms the role before the session commits to it. The
-        # committed switch advances the security context version, so gateway
-        # sessions opened for the previous role are never reused.
+        principal = str(session.get("username") or "")
+        if not principal:
+            raise InvalidCredentialsError("Session expired")
+        # A session whose active role was revoked has none and chooses again
+        # here. The gateway confirms the role before the session commits to it.
+        # The committed switch advances the security context version, so
+        # gateway sessions opened for the previous role are never reused.
         await self._confirm_on_gateway(SecurityContext(
-            principal=current.principal,
+            principal=principal,
             active_role=wanted,
             session_id=session_id,
-            security_context_version=current.security_context_version,
+            security_context_version=int(session.get("security_context_version") or 1),
         ))
         try:
             version = await session_store.set_active_role(session_id, wanted)
@@ -284,8 +290,9 @@ class AuthService:
                 )
         except SignInRefused:
             raise InvalidCredentialsError("Current password is incorrect") from None
-        except PasswordRefused:
-            raise WeakPasswordError() from None
+        except PasswordRefused as exc:
+            # The length rule, or a password that is one of the last three.
+            raise WeakPasswordError(str(exc)) from None
         except (MetadataUnavailable, MetadataOutcomeUnknown):
             raise SignInUnavailableError() from None
 

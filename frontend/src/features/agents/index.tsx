@@ -39,6 +39,7 @@ import {
 } from '@/features/intelligence/lake-kit'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
+import { formatSeconds } from '@/lib/format'
 import { FigureCard, type FigureTrend } from '@/components/ui/figure-card'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -101,7 +102,6 @@ const lifecycleOf = (agent: Agent): Lifecycle => agent.lifecycle ?? (agent.pause
 const helpfulShare = (usage?: AgentUsage | null) =>
   usage && usage.rated > 0 ? usage.helpful / usage.rated : null
 
-const formatSeconds = (seconds: number) => `${seconds.toFixed(1)} s`
 
 /** "+1", "+14%", "+2.3%" or "+0.8 s"; the tone says whether the change is good news. */
 function trend(change: number | null, label: string, goodWhenUp = true): FigureTrend | undefined {
@@ -140,7 +140,8 @@ function AgentFigures({ agents, total }: { agents: Agent[]; total?: AgentUsage |
       icon: MessageSquare,
       tone: 'lake' as const,
       value: String(active.length),
-      trend: trend(newlyActive, signed(newlyActive)),
+      // No chip on an empty list: "+0" beside a zero says nothing.
+      trend: agents.length ? trend(newlyActive, signed(newlyActive)) : undefined,
       footer: [paused && `${paused} paused`, drafts && `${drafts} draft${drafts === 1 ? '' : 's'}`]
         .filter(Boolean)
         .join(' · ') || 'None paused',
@@ -237,7 +238,8 @@ function AnswersAsChoice({
       title={disabled ? description : undefined}
       className={cn(
         'flex gap-2.5 rounded-[10px] border px-3 py-2.5',
-        selected ? 'border-[1.5px] border-lake bg-selected' : 'border-border'
+        selected ? 'border-lake bg-selected' : 'border-border',
+        disabled && 'text-muted-foreground'
       )}
     >
       <span
@@ -250,7 +252,7 @@ function AnswersAsChoice({
         {selected ? <span className='size-1.5 rounded-full bg-surface' /> : null}
       </span>
       <span className='flex min-w-0 flex-col gap-0.5'>
-        <span className='type-body-medium text-foreground'>{title}</span>
+        <span className={cn('type-body-medium', disabled ? 'text-ink-secondary' : 'text-foreground')}>{title}</span>
         <span className='type-caption text-muted-foreground'>{description}</span>
       </span>
     </div>
@@ -540,10 +542,10 @@ export function AgentsPage() {
               <EmptyState
                 icon={MessageSquare}
                 title='No agents yet'
-                description='Create one to answer questions with your data.'
+                description='Start from a template or write your own.'
                 action={
-                  <Button variant='outline' onClick={() => setCreateOpen(true)}>
-                    Create agent
+                  <Button variant='outline' onClick={() => setTemplatesOpen(true)}>
+                    Browse templates
                   </Button>
                 }
               />
@@ -856,7 +858,7 @@ export function AgentsPage() {
                 selected={false}
                 disabled
                 title='A service role'
-                description='Answers run as the person asking, using their active role.'
+                description='Not available yet. Every answer runs as the person asking.'
               />
             </div>
           </form>

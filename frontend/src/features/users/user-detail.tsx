@@ -278,15 +278,14 @@ export function UserDetailPage({ username }: { username: string }) {
                     onCheckedChange={(enabled) => news.mutate(enabled)}
                     aria-label={`Studio News for ${detail.username}`}
                   />
-                  <StatusBadge tone={detail.news_enabled ? "success" : "neutral"}>
+                  <span className="type-body text-foreground">
                     {detail.news_enabled ? "On" : "Off"}
-                  </StatusBadge>
+                  </span>
                 </dd>
               </div>
             </dl>
             <p className="type-caption text-muted-foreground">
-              Studio News shows the News page in Studio. Stories still follow the
-              user&apos;s data access.
+              News stories still follow the user&apos;s data access.
             </p>
           </section>
 

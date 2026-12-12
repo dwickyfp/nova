@@ -42,14 +42,14 @@ export function SignedInSessions() {
     <section className='w-full max-w-[640px] rounded-xl border border-border bg-surface px-5 py-4'>
       <div className='mb-2 flex flex-wrap items-center gap-3'>
         <div className='min-w-0 flex-1'>
-          <h2 className='type-body-medium'>Signed-in sessions</h2>
+          <h2 className='type-title-section'>Signed-in sessions</h2>
           <p className='type-caption text-muted-foreground'>Signing out ends the Console session and clears its saved password.</p>
         </div>
         <Button variant='outline' size='sm' disabled={!others.length} onClick={() => review(others)}>Sign out of other sessions</Button>
       </div>
       {query.isError && <Button variant='ghost' size='sm' onClick={() => void query.refetch()}>Retry loading sessions</Button>}
       {sessions.map(row => (
-        <div key={row.reference} className='flex min-h-11 items-center gap-2.5 border-t border-divider'>
+        <div key={row.reference} className='flex items-center gap-2.5 border-t border-divider py-2 max-sm:min-h-11'>
           <Laptop className='size-4 text-muted-foreground' />
           <div className='min-w-0 flex-1'>
             <p className='type-body-medium'>{row.device}</p>
@@ -61,10 +61,10 @@ export function SignedInSessions() {
             <Button variant='ghost' size='sm' onClick={() => review([row])}>Sign out</Button>}
         </div>
       ))}
-      <div className='flex min-h-11 items-center gap-2.5 border-t border-divider'>
+      <div className='flex items-center gap-2.5 border-t border-divider py-2 max-sm:min-h-11'>
         <SquareTerminal className='size-4 text-muted-foreground' />
         <div><p className='type-body-medium'>Direct SQL clients · DBeaver</p>
-          <p className='type-caption text-muted-foreground'>Direct SQL connections cannot be ended here until the gateway cutover.</p></div>
+          <p className='type-caption text-muted-foreground'>Close direct SQL connections in the SQL client.</p></div>
       </div>
       <Dialog open={targets.length > 0} onOpenChange={open => { if (!open && !saving) setTargets([]) }}>
         <DialogContent placement='top' className='top-[200px] sm:max-w-[440px]'>

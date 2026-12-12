@@ -170,6 +170,19 @@ describe('SearchProvider and CommandMenu', () => {
       .toBeInTheDocument()
     await expect.element(screen.getByRole('option', { name: 'Tasks', exact: true })).not.toBeInTheDocument()
     await expect.element(screen.getByText('Settings', { exact: true })).not.toBeInTheDocument()
+    await expect.element(screen.getByText(/^New query on/)).not.toBeInTheDocument()
+  })
+
+  it('never offers a new query for a page result', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ query: '', tables: [], files: [] })
+    const screen = await renderWithSearchProvider()
+
+    await openCommandPalette(screen)
+    await userEvent.fill(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER), 'Tasks')
+
+    await expect.element(screen.getByRole('option', { name: 'Tasks', exact: true })).toBeVisible()
+    await expect.element(screen.getByText('Ask Astro about Tasks')).toBeVisible()
+    await expect.element(screen.getByText(/^New query on/)).not.toBeInTheDocument()
   })
 
   it('lists only what the governed search returns and opens a table in the explorer', async () => {
@@ -183,12 +196,13 @@ describe('SearchProvider and CommandMenu', () => {
     await openCommandPalette(screen)
     await userEvent.fill(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER), 'orders')
 
-    await expect.element(screen.getByRole('option', { name: /sales\.orders/ })).toBeVisible()
+    await expect.element(screen.getByRole('option', { name: 'sales.orders', exact: true })).toBeVisible()
     await expect.element(screen.getByRole('option', { name: /orders_by_city\.sql/ })).toBeVisible()
     await expect.element(screen.getByText('Ask Astro about orders')).toBeVisible()
+    await expect.element(screen.getByText('New query on sales.orders')).toBeVisible()
     expect(get).toHaveBeenCalledWith('/search?q=orders', expect.anything())
 
-    await userEvent.click(screen.getByRole('option', { name: /sales\.orders/ }))
+    await userEvent.click(screen.getByRole('option', { name: 'sales.orders', exact: true }))
     expect(mocks.navigate).toHaveBeenCalledWith({
       href: '/database-explorer?catalog=default_catalog&database=sales&object=orders',
     })

@@ -28,7 +28,13 @@ from psycopg.pq import TransactionStatus
 
 from app.core.metadata_db import MetadataConflict, MetadataDatabase, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.auth.passwords import hash_password, verify_password
+from app.modules.auth.passwords import (
+    PasswordReused,
+    hash_password,
+    in_password_history,
+    validate_new_password,
+    verify_password,
+)
 from app.sql_frontend.engine.assertion import AssertionKey, fold_role
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceSession, open_lakespace_session
@@ -292,12 +298,33 @@ class LakeSpaceUserRepository:
             raise MetadataConflict()
         return int(row["revision"])
 
+    async def _refuse_reused(self, name: str, password: str, expected_revision: int) -> None:
+        """Refuse ``password`` when it is one of ``name``'s last three.
+
+        The history is read with the user's revision in one statement; a
+        revision other than the one the change names is a conflict, so the
+        change that follows (``_change``) cannot pass against a history another
+        change has moved on. Every refusal reads the same (``PasswordReused``).
+        """
+        row = await self._one(
+            "SELECT verifiers, revision FROM lakespace_meta.user_password_history(%s)", (name,),
+        )
+        if row is None or int(row["revision"]) != expected_revision:
+            raise MetadataConflict()
+        if await asyncio.to_thread(in_password_history, list(row["verifiers"]), password):
+            raise PasswordReused()
+
     async def set_password(
         self, name: str, password: str, *, expected_revision: int,
         must_change_password: bool = True,
     ) -> int:
-        """An administrator sets a password; by default the user must change it."""
+        """An administrator sets a password; by default the user must change it.
+
+        A password that is one of the user's last three is ``PasswordReused``.
+        """
         await self._bound()
+        validate_new_password(password)
+        await self._refuse_reused(name, password, expected_revision)
         password_hash = await asyncio.to_thread(hash_password, password)
         return await self._change(
             name, "password_hash=%s, must_change_password=%s",
@@ -353,6 +380,7 @@ class LakeSpaceUserRepository:
         """The signed-in user replaces their password, which ends a forced change.
 
         The current password is checked first; a wrong one is ``SignInRefused``.
+        A new password that is one of their last three is ``PasswordReused``.
         """
         await self._bound()
         credential = await self.credential(self.actor.principal)
@@ -361,6 +389,8 @@ class LakeSpaceUserRepository:
         )
         if not matched or credential is None:
             raise SignInRefused()
+        validate_new_password(new)
+        await self._refuse_reused(self.actor.principal, new, int(credential["revision"]))
         password_hash = await asyncio.to_thread(hash_password, new)
         return await self._change(
             self.actor.principal, "password_hash=%s, must_change_password=false",

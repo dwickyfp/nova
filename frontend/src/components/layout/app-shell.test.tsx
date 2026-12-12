@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cdp, page, userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
   createMemoryHistory,
@@ -112,7 +112,7 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
     },
   );
 
-  it("marks only the current page as a white pill with a lake icon", async () => {
+  it("marks only the current page with a lake bar at its left edge and a lake icon", async () => {
     const { router } = shell("/agents/tools");
     const screen = await render(<RouterProvider router={router} />);
     const tools = screen.getByRole("link", { name: "Tools", exact: true }).element();
@@ -121,14 +121,22 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
     expect(box(tools).height).toBe(26);
     const agents = screen.getByRole("link", { name: "Agents", exact: true }).element();
     expect(agents.getAttribute("aria-current")).toBeNull();
-    const surfaceColor = getComputedStyle(surface()).backgroundColor;
-    await expect.poll(() => getComputedStyle(tools).backgroundColor).toBe(surfaceColor);
     const lake = getComputedStyle(document.documentElement).getPropertyValue("--accent-lake").trim();
     const probe = document.createElement("span");
     probe.style.color = lake;
     document.body.append(probe);
-    expect(getComputedStyle(tools.querySelector("svg")!).color).toBe(getComputedStyle(probe).color);
+    const lakeColor = getComputedStyle(probe).color;
     probe.remove();
+    expect(getComputedStyle(tools.querySelector("svg")!).color).toBe(lakeColor);
+    // No raised white pill: no shadow, and not the surface white.
+    expect(getComputedStyle(tools).boxShadow).toBe("none");
+    expect(getComputedStyle(tools).backgroundColor).not.toBe(getComputedStyle(surface()).backgroundColor);
+    // A 3 px lake bar at the item's left edge, vertically centred.
+    const bar = getComputedStyle(tools, "::before");
+    expect(bar.width).toBe("3px");
+    expect(bar.backgroundColor).toBe(lakeColor);
+    expect(bar.left).toBe("0px");
+    expect(getComputedStyle(agents, "::before").content).toBe("none");
     // A detail page keeps its section item selected.
     await router.navigate({ to: "/agents/$agentId", params: { agentId: "a1" } });
     await expect.poll(() => agents.getAttribute("aria-current")).toBe("page");
@@ -281,111 +289,62 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
   });
 });
 
-describe("Sidebar groups: tree guide and open/close motion", () => {
-  // The Playwright provider's CDP session; its typing lives in that provider's package.
-  const session = () => cdp() as unknown as { send(method: string, params?: object): Promise<unknown> };
-  const motion = (value: "reduce" | "no-preference") =>
-    session().send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
-  afterEach(async () => {
-    await motion("no-preference");
-  });
-
+describe("Sidebar groups", () => {
   const groupOf = (href: string) =>
     sidebarNav().querySelector(`a[href="${href}"]`)?.closest<HTMLElement>('[data-slot="collapsible"]') ?? null;
-  const resolve = (cssColor: string) => {
-    const probe = document.createElement("span");
-    probe.style.color = cssColor;
-    document.body.append(probe);
-    const value = getComputedStyle(probe).color;
-    probe.remove();
-    return value;
-  };
 
-  it.each(["light", "dark"] as const)(
-    "draws a 1 px border-strong guide under the group label, spanning the child list, in %s",
-    async (theme) => {
-      setCookie("vite-ui-theme", theme);
-      const { router } = shell("/workspaces", theme);
-      const screen = await render(<RouterProvider router={router} />);
-      await expect.element(screen.getByRole("link", { name: "Workspaces", exact: true })).toBeVisible();
-      const develop = groupOf("/workspaces")!;
-      const list = develop.querySelector<HTMLElement>('[data-slot="nav-group-items"]')!;
-      const guide = getComputedStyle(list, "::before");
-      expect(guide.content).not.toBe("none");
-      expect(guide.width).toBe("1px");
-      expect(guide.position).toBe("absolute");
-      // The guide spans every child row.
-      expect(parseFloat(guide.height)).toBe(box(list).height);
-      const items = list.querySelectorAll("a");
-      expect(box(items[0]).top).toBe(box(list).top);
-      expect(box(items[items.length - 1]).bottom).toBe(box(list).bottom);
-      // It is the subtle border token in both themes, not a hard-coded colour.
-      const strong = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim();
-      expect(guide.backgroundColor).toBe(resolve(strong));
-      // It sits under the start of the group label, and the child rows indent past it.
-      const label = develop.querySelector("button span")!;
-      expect(box(list).left).toBe(box(label).left);
-      expect(box(items[0]).left).toBe(box(list).left + 10);
-      // Rows keep the SPEC 26 px height.
-      expect(box(items[0]).height).toBe(26);
-    },
-  );
+  it("lines the group's rows up flush under its label, as the design draws them", async () => {
+    const { router } = shell("/workspaces");
+    const screen = await render(<RouterProvider router={router} />);
+    await expect.element(screen.getByRole("link", { name: "Workspaces", exact: true })).toBeVisible();
+    const develop = groupOf("/workspaces")!;
+    const list = develop.querySelector<HTMLElement>('[data-slot="nav-group-items"]')!;
+    // No tree guide and no indent: rows and label share the sidebar's edges.
+    expect(getComputedStyle(list, "::before").content).toBe("none");
+    const label = develop.querySelector<HTMLElement>("button")!;
+    const items = list.querySelectorAll("a");
+    expect(box(items[0]).left).toBe(box(label).left);
+    expect(box(items[0]).width).toBe(box(label).width);
+    const home = screen.getByRole("link", { name: "Home", exact: true }).element();
+    expect(box(items[0]).left).toBe(box(home).left);
+    // SPEC: rows 26, group label 22.
+    expect(box(items[0]).height).toBe(26);
+    expect(box(label).height).toBe(22);
+  });
 
-  it("eases the group open and closed over 180 ms and turns the chevron with it", async () => {
+  it("opens the current page's group when navigation inside the app moves to it", async () => {
+    const { router } = shell("/workspaces");
+    const screen = await render(<RouterProvider router={router} />);
+    const governance = screen.getByRole("button", { name: "Governance" });
+    await expect.element(governance).toHaveAttribute("aria-expanded", "false");
+
+    await router.navigate({ to: "/users" });
+    await expect.element(governance).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByRole("link", { name: "Users", exact: true })).toBeVisible();
+  });
+
+  it("opens and closes a group at once, swapping chevron-right for chevron-down", async () => {
     const { router } = shell("/workspaces");
     const screen = await render(<RouterProvider router={router} />);
     const trigger = screen.getByRole("button", { name: "Machine learning" });
     await expect.element(trigger).toBeVisible();
-    const chevron = trigger.element().querySelector<SVGElement>('[data-slot="nav-group-chevron"]')!;
-    expect(getComputedStyle(chevron).transitionDuration).toBe("0.18s");
-    expect(getComputedStyle(chevron).transitionTimingFunction).toBe("ease-out");
-    expect(getComputedStyle(chevron).transitionProperty).toBe("rotate");
-    expect(getComputedStyle(chevron).rotate).toBe("none");
+    const chevron = () => trigger.element().querySelector<SVGElement>('[data-slot="nav-group-chevron"]')!;
+    expect(chevron().getAttribute("class")).toContain("lucide-chevron-right");
+    expect(getComputedStyle(chevron()).rotate).toBe("none");
 
     await trigger.click();
     const content = document.getElementById(trigger.element().getAttribute("aria-controls")!)!;
     expect(content.getAttribute("data-state")).toBe("open");
-    const opening = getComputedStyle(content);
-    expect(opening.animationName).toBe("lakespace-nav-group-open");
-    expect(opening.animationDuration).toBe("0.18s");
-    expect(opening.animationTimingFunction).toBe("ease-out");
-    expect(opening.overflow).toBe("hidden");
-    // A quarter turn, so the chevron points down at the open list.
-    await expect.poll(() => getComputedStyle(chevron).rotate).toBe("90deg");
-    await expect.poll(() => box(content).height).toBeGreaterThan(80);
+    expect(getComputedStyle(content).animationName).toBe("none");
+    expect(content.getAnimations()).toHaveLength(0);
+    expect(chevron().getAttribute("class")).toContain("lucide-chevron-down");
     await expect.element(screen.getByRole("link", { name: "Entities", exact: true })).toBeVisible();
 
-    // Click in-page and hold the close animation, so a slow runner cannot
-    // finish 180 ms before the assertions read it.
-    (trigger.element() as HTMLElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const closing = content.getAnimations();
-    closing.forEach((animation) => animation.pause());
-    // The closing list stays drawn while it animates, then hides.
-    expect(content.getAttribute("data-state")).toBe("closed");
-    expect(closing.map((animation) => (animation as CSSAnimation).animationName)).toEqual(["lakespace-nav-group-close"]);
-    expect(content.hidden).toBe(false);
-    expect(content.querySelector('a[href="/entities"]')).not.toBeNull();
-    closing.forEach((animation) => animation.play());
-    await expect.poll(() => content.hidden).toBe(true);
-    expect(screen.getByRole("link", { name: "Entities", exact: true }).query()).toBeNull();
-    await expect.poll(() => getComputedStyle(chevron).rotate).toBe("none");
-  });
-
-  it("opens and closes at once with reduced motion", async () => {
-    await motion("reduce");
-    const { router } = shell("/workspaces");
-    const screen = await render(<RouterProvider router={router} />);
-    const trigger = screen.getByRole("button", { name: "Machine learning" });
-    await trigger.click();
-    const content = document.getElementById(trigger.element().getAttribute("aria-controls")!)!;
-    expect(getComputedStyle(content).animationName).toBe("none");
-    const chevron = trigger.element().querySelector<SVGElement>('[data-slot="nav-group-chevron"]')!;
-    expect(parseFloat(getComputedStyle(chevron).transitionDuration)).toBe(0);
     await trigger.click();
     // Nothing animates, so the list hides without waiting.
     await expect.poll(() => content.hidden, { timeout: 100, interval: 10 }).toBe(true);
     expect(content.querySelector('a[href="/entities"]')).toBeNull();
+    expect(chevron().getAttribute("class")).toContain("lucide-chevron-right");
   });
 
   it("leaves the collapsed rail without guides or group content", async () => {
@@ -394,6 +353,5 @@ describe("Sidebar groups: tree guide and open/close motion", () => {
     await screen.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect.poll(() => box(sidebarNav()).width).toBe(44);
     expect(sidebarNav().querySelector('[data-slot="nav-group-items"]')).toBeNull();
-    expect(sidebarNav().querySelector(".lakespace-nav-group")).toBeNull();
   });
 });

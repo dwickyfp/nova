@@ -49,7 +49,7 @@ import { PinnedCard } from "./home-pins";
 import { AstroSuggestionsCard } from "./home-suggestions";
 import { usePinnables } from "./home-pinnables";
 import { QueryVolumeCard } from "./query-volume";
-import { QueryRunsTable, RecentWorkList, RecentWorkTable } from "./recent-work";
+import { QueryRunsTable, RecentWorkList, RecentWorkTable, type EmptyCopy } from "./recent-work";
 import { useIsMobile, useMediaQuery } from "@/hooks/use-mobile";
 import { TasksTodayCard } from "./home-tasks-today";
 import { agentsApi } from "@/features/agents/api";
@@ -66,12 +66,12 @@ const phoneRecentTabs: { value: RecentTab; label: string }[] = [...recentTabs, {
 /** P1b: the phone card shows the latest four; View all opens the rest. */
 const PHONE_RECENT_ROWS = 4;
 
-const emptyText: Record<RecentTab, string> = {
-  all: "Files you open, queries you save and dashboards show here.",
-  query: "You have not run a query yet.",
-  notebook: "You have no notebooks yet.",
-  dashboard: "No dashboards for your role yet.",
-  agent: "No agents you can open yet.",
+const emptyCopy: Record<RecentTab, EmptyCopy> = {
+  all: { title: "No recent work yet", body: "Files you open, queries you save and dashboards show here." },
+  query: { title: "No queries yet", body: "Queries you run in Workspaces show here." },
+  notebook: { title: "No notebooks yet", body: "Notebooks you create in Workspaces show here." },
+  dashboard: { title: "No dashboards yet", body: "Dashboards made for your role show here." },
+  agent: { title: "No agents yet", body: "Agents you can open in Studio show here." },
 };
 
 /** Sections in the wide left column; the rest sit in the 360 px right column. */
@@ -155,6 +155,11 @@ export function Dashboard() {
   const openRun = (run: QueryRun) => {
     void navigate({ to: "/workspaces", search: { file: run.file_id ?? undefined, q: run.sql_text } });
   };
+  const retryRecent = () => {
+    void workspaceQuery.refetch();
+    void queryHistoryQuery.refetch();
+    if (dashboards.error) dashboards.refetch();
+  };
   const viewQueries = () => {
     setTab("query");
     recentRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -181,27 +186,35 @@ export function Dashboard() {
         <h2 id="recent-work-title" className="me-auto type-body-medium text-foreground">
           Recent work
         </h2>
-        <Link to="/workspaces" className="type-caption-medium text-lake hover:underline">
+        <Link to="/workspaces" className="-me-1 flex min-h-11 items-center px-1 type-caption-medium text-lake hover:underline">
           View all
         </Link>
       </div>
       <Tabs value={tab} onValueChange={(value) => setTab(value as RecentTab)} className="mt-1.75">
         <TabsList aria-label="Recent work type" className="h-11 w-full justify-start gap-px overflow-x-auto border-b border-divider no-scrollbar [&>[data-slot=tabs-indicator]]:bg-lake">
           {phoneRecentTabs.map((item) => (
-            <TabsTrigger key={item.value} value={item.value} className="px-3 group-data-[variant=underline]/tabs:h-11">
+            <TabsTrigger key={item.value} value={item.value} className="min-w-11 px-3 group-data-[variant=underline]/tabs:h-11">
               {item.label}
             </TabsTrigger>
           ))}
         </TabsList>
       </Tabs>
       {tab === "query" ? (
-        <QueryRunsTable runs={runsQuery.data?.items ?? []} loading={runsQuery.isLoading} hasError={runsQuery.isError} onSelect={openRun} />
+        <QueryRunsTable
+          runs={runsQuery.data?.items ?? []}
+          loading={runsQuery.isLoading}
+          hasError={runsQuery.isError}
+          empty={emptyCopy.query}
+          onRetry={() => void runsQuery.refetch()}
+          onSelect={openRun}
+        />
       ) : tab === "agent" ? (
         <RecentWorkList
           items={recentAgents.slice(0, PHONE_RECENT_ROWS)}
           loading={agentsQuery.isLoading}
           hasError={agentsQuery.isError}
-          emptyText={emptyText.agent}
+          empty={emptyCopy.agent}
+          onRetry={() => void agentsQuery.refetch()}
           onSelect={openRecentWork}
         />
       ) : (
@@ -209,7 +222,8 @@ export function Dashboard() {
           items={recentWork.filter((item) => tab === "all" || item.type === tab).slice(0, PHONE_RECENT_ROWS)}
           loading={workspaceQuery.isLoading || queryHistoryQuery.isLoading || (tab === "dashboard" && dashboards.pending)}
           hasError={workspaceQuery.isError || queryHistoryQuery.isError || (tab === "dashboard" && dashboards.error)}
-          emptyText={emptyText[tab]}
+          empty={emptyCopy[tab]}
+          onRetry={retryRecent}
           onSelect={openRecentWork}
         />
       )}
@@ -236,13 +250,21 @@ export function Dashboard() {
         </Tabs>
       </div>
       {tab === "query" ? (
-        <QueryRunsTable runs={runsQuery.data?.items ?? []} loading={runsQuery.isLoading} hasError={runsQuery.isError} onSelect={openRun} />
+        <QueryRunsTable
+          runs={runsQuery.data?.items ?? []}
+          loading={runsQuery.isLoading}
+          hasError={runsQuery.isError}
+          empty={emptyCopy.query}
+          onRetry={() => void runsQuery.refetch()}
+          onSelect={openRun}
+        />
       ) : (
         <RecentWorkTable
           items={recentWork.filter((item) => tab === "all" || item.type === tab).slice(0, tablet ? 4 : undefined)}
           loading={workspaceQuery.isLoading || queryHistoryQuery.isLoading || (tab === "dashboard" && dashboards.pending)}
           hasError={workspaceQuery.isError || queryHistoryQuery.isError || (tab === "dashboard" && dashboards.error)}
-          emptyText={emptyText[tab]}
+          empty={emptyCopy[tab]}
+          onRetry={retryRecent}
           onSelect={openRecentWork}
         />
       )}

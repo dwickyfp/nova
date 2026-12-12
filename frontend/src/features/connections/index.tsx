@@ -104,7 +104,7 @@ export function ConnectionsPage() {
             <>
               <Button
                 variant='ghost'
-                size='icon-sm'
+                size='icon'
                 onClick={() => void refetch()}
                 disabled={isFetching}
                 aria-label='Reload connections'
@@ -147,7 +147,8 @@ export function ConnectionsPage() {
             title='No connections yet'
             description='Add a StarRocks, PostgreSQL, or Snowflake source, then create a catalog from it to query its tables.'
             action={
-              <Button size='sm' onClick={() => openAdd()}>
+              // The header already holds the view's one primary button (RULES §4).
+              <Button variant='outline' size='sm' onClick={() => openAdd()}>
                 <Plus />
                 New connection
               </Button>
@@ -305,7 +306,7 @@ function ConnectionRow({
         </span>
       </div>
       <div className='hidden md:block'>
-        <span className='inline-flex h-[22px] items-center gap-1.5 rounded-md border border-border px-2 type-caption'>
+        <span className='inline-flex h-5 items-center gap-[5px] rounded-sm border border-border bg-surface px-2 type-caption'>
           <span className='text-muted-foreground'>Type</span>
           <span className='text-foreground'>{sourceLabel(connection.connector_type)}</span>
         </span>

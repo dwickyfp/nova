@@ -338,26 +338,38 @@ export function InsightsTab({
           ))}
         </InsightCard>
         <InsightCard title='Storage and writes' link={{ label: 'View load history', onClick: () => onTab('history') }}>
-          <div className='flex gap-4'>
-            <Figure
-              label='Rows'
-              value={detail.row_count != null ? compactCount(detail.row_count, true) : '—'}
-              note={growth}
-              tone={growth?.startsWith('+') ? 'text-status-success' : growth?.startsWith('−') ? 'text-status-danger' : undefined}
-            />
-            <Figure label='Size' value={detail.data_size ? formatBytes(detail.data_size) : '—'} />
-          </div>
-          <span className='type-caption text-muted-foreground'>Rows written per day</span>
-          <div role='img' aria-label='Rows written per day' className='flex h-[34px] w-full max-w-[240px] items-end gap-0.5'>
-            {writes.map((day) => (
-              <span
-                key={day.day}
-                title={`${day.day}: ${day.value.toLocaleString('en-US')}`}
-                className='min-w-0 flex-1 rounded-[1.5px] bg-lake'
-                style={{ height: Math.max(2, Math.round((day.value / maxWrite) * 34)) }}
+          {detail.row_count == null && detail.data_size == null ? (
+            // Not reported is not empty: say so instead of two dashes (QA D11).
+            <Quiet>Row count and size are not reported yet.</Quiet>
+          ) : (
+            <div className='flex gap-4'>
+              <Figure
+                label='Rows'
+                value={detail.row_count != null ? compactCount(detail.row_count, true) : '—'}
+                note={growth}
+                tone={growth?.startsWith('+') ? 'text-status-success' : growth?.startsWith('−') ? 'text-status-danger' : undefined}
               />
-            ))}
-          </div>
+              <Figure label='Size' value={detail.data_size ? formatBytes(detail.data_size) : '—'} />
+            </div>
+          )}
+          {writes.some((day) => day.value > 0) ? (
+            <>
+              <span className='type-caption text-muted-foreground'>Rows written per day</span>
+              <div role='img' aria-label='Rows written per day' className='flex h-[34px] w-full max-w-[240px] items-end gap-0.5'>
+                {writes.map((day) => (
+                  <span
+                    key={day.day}
+                    title={`${day.day}: ${day.value.toLocaleString('en-US')}`}
+                    className='min-w-0 flex-1 rounded-[1.5px] bg-lake'
+                    style={{ height: Math.max(2, Math.round((day.value / maxWrite) * 34)) }}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            // A row of 2 px stubs read as a dashed rule, not as "no writes" (owner audit 2026-12-12).
+            <Quiet>{usage.isLoading ? 'Loading…' : `No rows written in the last ${USAGE_DAYS} days.`}</Quiet>
+          )}
         </InsightCard>
         <InsightCard title='Changes' link={{ label: 'View history', to: '/monitoring/audit' }}>
           {data?.changes.length ? (

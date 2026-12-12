@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Boxes } from 'lucide-react'
@@ -99,7 +100,7 @@ export function NewFeatureViewDialog({ open, onOpenChange, entities }: {
   const nameValid = NAME.test(name.trim())
   const canNext = step === 0 ? Boolean(source) && !preview.isPending
     : step === 1 ? nameValid && Boolean(entity) && Boolean(timestamp) && kept.length > 0 : true
-  const ranAs = preview.data ? `Preview ran as ${preview.data.as_role ?? role} · ${(preview.data.elapsed_ms / 1000).toFixed(1)} s` : ''
+  const ranAs = preview.data ? `Preview ran as ${preview.data.as_role ?? role} · ${formatDuration(preview.data.elapsed_ms)}` : ''
   const footLeft = step === 0 ? `Columns are read as ${role || 'your role'}` : step === 1 ? ranAs
     : `Builds the first version as ${role || 'your role'}`
 

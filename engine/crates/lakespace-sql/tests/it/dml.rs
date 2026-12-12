@@ -23,6 +23,7 @@ use lakespace_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarg
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
 mod merge_authorization;
+mod merge_by_name;
 mod merge_clauses;
 mod merge_values;
 
@@ -51,9 +52,9 @@ impl PolicyProvider for Grants {
                 column_masks: vec![("name".into(), lit("***"))],
                 ..TablePolicy::default()
             }),
-            ("owner" | "writer" | "reader", "src") | ("owner" | "overwriter" | "merger", "t") => {
-                Ok(TablePolicy::default())
-            }
+            ("owner" | "writer" | "reader", "src")
+            | ("owner" | "overwriter" | "merger", "t")
+            | ("owner", "d" | "w") => Ok(TablePolicy::default()),
             _ => Err(LakeSpaceError::new(
                 ErrorCode::PermissionDenied,
                 format!("role {role} cannot read {table}"),
@@ -82,7 +83,8 @@ impl PolicyProvider for Grants {
 }
 
 /// The target `t (id BIGINT NOT NULL, name VARCHAR, qty INT)`, `d` with a
-/// column default, and `v`, a view.
+/// column default the store cannot give as a value, `w` with the write
+/// default 5 for `qty`, and `v`, a view.
 #[derive(Debug, Default)]
 struct Store {
     /// `t`'s rows as `id|name|qty`.
@@ -99,6 +101,7 @@ fn t_columns() -> Vec<InsertColumn> {
             data_type: DataType::Int64,
             nullable: false,
             has_default: false,
+            write_default: None,
             extension: Default::default(),
         },
         InsertColumn {
@@ -106,6 +109,7 @@ fn t_columns() -> Vec<InsertColumn> {
             data_type: DataType::Utf8,
             nullable: true,
             has_default: false,
+            write_default: None,
             extension: Default::default(),
         },
         InsertColumn {
@@ -113,6 +117,7 @@ fn t_columns() -> Vec<InsertColumn> {
             data_type: DataType::Int32,
             nullable: true,
             has_default: false,
+            write_default: None,
             extension: Default::default(),
         },
     ]
@@ -153,7 +158,10 @@ impl TableWrite for Store {
     }
 
     async fn merge(&self, table: &TableReference, merge: BoundMerge) -> Result<u64> {
-        assert_eq!(table.to_string(), "lakespace.public.t");
+        assert!(
+            ["lakespace.public.t", "lakespace.public.w"].contains(&table.to_string().as_str()),
+            "{table}"
+        );
         self.merges.lock().unwrap().push(merge);
         // The count belongs to the writer, independent of source row count.
         Ok(5)
@@ -165,6 +173,12 @@ impl TableWrite for Store {
             "lakespace.public.d" => {
                 let mut c = t_columns();
                 c[2].has_default = true;
+                Some(c)
+            }
+            "lakespace.public.w" => {
+                let mut c = t_columns();
+                c[2].has_default = true;
+                c[2].write_default = Some(ScalarValue::Int32(Some(5)));
                 Some(c)
             }
             "lakespace.public.v" => {
@@ -265,6 +279,7 @@ fn session_run(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Result<(Vec<Str
             s.context().register_table("src", src()).unwrap();
             // `t` is read to plan MERGE's `UPDATE SET` values.
             s.context().register_table("t", t_read()).unwrap();
+            s.context().register_table("w", t_read()).unwrap();
             s.set_policy_provider(Arc::new(Grants));
             s.set_role(&role);
             s.set_table_write(store);
@@ -325,6 +340,7 @@ impl TableWrite for Variants {
                 data_type: DataType::Int64,
                 nullable: false,
                 has_default: false,
+                write_default: None,
                 extension: Default::default(),
             },
             InsertColumn {
@@ -332,6 +348,7 @@ impl TableWrite for Variants {
                 data_type: storage,
                 nullable: true,
                 has_default: false,
+                write_default: None,
                 extension: [(
                     "ARROW:extension:name".to_string(),
                     "arrow.parquet.variant".to_string(),

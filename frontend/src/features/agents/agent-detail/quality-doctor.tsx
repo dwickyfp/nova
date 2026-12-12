@@ -29,7 +29,7 @@ export function AgentDoctor({
           <p>Release diagnosis could not be loaded: {query.error.message}</p>
           <Button
             variant="outline"
-            className="min-h-11"
+            className="max-sm:min-h-11"
             onClick={() => void query.refetch()}
           >
             Retry diagnosis
@@ -98,7 +98,7 @@ export function DoctorFindings({
                     {item.after_trace_id && onInspectTrace && (
                       <Button
                         variant="link"
-                        className="min-h-11"
+                        className="max-sm:min-h-11"
                         onClick={() => onInspectTrace(item.after_trace_id!)}
                       >
                         Inspect regressed trace

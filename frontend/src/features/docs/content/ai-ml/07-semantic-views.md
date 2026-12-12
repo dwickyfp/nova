@@ -43,11 +43,11 @@ Masked columns stay masked for every role that queries the view.
 To set every field, expression and key by hand, open the builder from
 **Build one field by field** on an empty list, or go to the builder page
 directly. Its **Import a definition (advanced)** section saves an existing
-Ossie YAML or JSON definition as a draft.
+Ossie YAML or JSON definition as a draft when you click **Import as draft**.
 
 ## Import and export Ossie YAML
 
-**Import Ossie YAML** on **Semantic Views** creates a published view from an
+**Import Ossie YAML** (in the **...** menu on **Semantic Views**) creates a published view from an
 Apache Ossie model: choose the **Database** (`<catalog>.<database>`), upload or paste
 the YAML, click **Validate**, then **Create**. Problems are listed with their
 place in the YAML. **Export Ossie YAML** in a view's header downloads the

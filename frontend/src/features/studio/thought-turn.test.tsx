@@ -101,7 +101,7 @@ describe("process rail", () => {
       { ...query, id: "last", status: "done", at: "2026-09-25T00:00:05" },
     ];
     await render(<ProcessRail steps={steps} running={false} />);
-    await expect.element(page.getByTestId("process-rail-toggle")).toHaveTextContent("4.0s");
+    await expect.element(page.getByTestId("process-rail-toggle")).toHaveTextContent("4 s");
   });
 
   it("shows a stopped turn as Stopped, not as a success", async () => {

@@ -1064,8 +1064,11 @@ export function StudioChat({
     variant === "full" && welcome && !activeThreadId ? agent?.agent_id ?? null : null,
     agent?.sample_questions ?? [],
   );
+  // Also while the agent list loads and when there is no agent: a composer
+  // pinned to the bottom under an empty page leaves a hole the height of the
+  // screen between the greeting and the place to type.
   const inlineComposer =
-    variant === "full" && !isMobile && Boolean(agent) && !loadingThread && turns.length === 0 && !creatingSkill;
+    variant === "full" && !isMobile && (!agent || !loadingThread) && turns.length === 0 && !creatingSkill;
   // Sending the first message moves the composer from the welcome page to the
   // bottom; keep the caret in it.
   const wasInline = useRef(inlineComposer);
@@ -1206,7 +1209,10 @@ export function StudioChat({
                 </p>
               </div>
             ) : !agent && noAgents ? (
-              <NoAgentState />
+              <div className="flex flex-col items-center gap-[18px]">
+                <NoAgentState />
+                {inlineComposer ? <div data-testid="studio-composer" className="w-full">{composer}</div> : null}
+              </div>
             ) : variant === "panel" && (empty || !agent) ? (
               <DatavizGreeting
                 displayName={displayName}

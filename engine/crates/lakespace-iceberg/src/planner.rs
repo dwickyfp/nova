@@ -13,7 +13,7 @@ use std::time::Instant;
 use datafusion::arrow::datatypes::{DataType, Field, Schema as ArrowSchema, SchemaRef};
 use datafusion::error::{DataFusionError, Result};
 use datafusion::parquet::arrow::PARQUET_FIELD_ID_META_KEY;
-use futures::TryStreamExt;
+use futures::{StreamExt, TryStreamExt};
 use iceberg::TableIdent;
 use iceberg::expr::{Bind, Predicate};
 use iceberg::metadata_columns;
@@ -647,6 +647,9 @@ struct LiveFiles {
     bytes: u64,
 }
 
+/// Data manifests read at the same time while collecting split offsets.
+const MANIFEST_READS_AT_ONCE: usize = 16;
+
 async fn load_split_offsets(table: &Table, snapshot: &SnapshotRef) -> Result<LiveFiles> {
     let list = table
         .manifest_list_reader(snapshot)
@@ -657,15 +660,23 @@ async fn load_split_offsets(table: &Table, snapshot: &SnapshotRef) -> Result<Liv
     let mut stats = HashMap::new();
     let mut read = 0;
     let (mut files, mut bytes) = (0, 0);
-    for manifest_file in list.entries() {
-        if manifest_file.content != ManifestContentType::Data {
-            continue;
-        }
-        let manifest = table
-            .manifest_reader()
-            .read(manifest_file)
-            .await
-            .map_err(ice)?;
+    // Each manifest is one object-store round trip; read a bounded number at
+    // once instead of one after another. The result is keyed by file path,
+    // so the order the manifests arrive in does not matter.
+    let data: Vec<_> = list
+        .entries()
+        .iter()
+        .filter(|m| m.content == ManifestContentType::Data)
+        .cloned()
+        .collect();
+    let mut manifests = futures::stream::iter(data)
+        .map(|m| {
+            let reader = table.manifest_reader();
+            async move { reader.read(&m).await }
+        })
+        .buffer_unordered(MANIFEST_READS_AT_ONCE);
+    while let Some(manifest) = manifests.next().await {
+        let manifest = manifest.map_err(ice)?;
         read += 1;
         for entry in manifest.entries() {
             if !entry.is_alive() {

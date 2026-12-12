@@ -135,6 +135,7 @@ impl LakeSpaceSession {
                     data_type: field.data_type().clone(),
                     nullable: c.nullable,
                     has_default: false,
+                    write_default: None,
                     // A VARIANT or UUID column keeps its extension type.
                     extension: field
                         .metadata()

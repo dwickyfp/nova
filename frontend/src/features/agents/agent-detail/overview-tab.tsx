@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Coins, MessageSquare, Users } from 'lucide-react'
+import { Coins, MessageSquare, Users } from 'lucide-react'
 import {
   CartesianGrid,
   Line,
@@ -9,7 +9,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { FigureCard } from '@/components/ui/figure-card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { LakeCard } from '@/features/monitoring/components/lake-kit'
 import { observabilityApi } from '@/features/agents/api'
 
 /**
@@ -25,105 +27,76 @@ export function AgentOverviewTab({ agentId }: { agentId: string }) {
     queryFn: () => observabilityApi.usage(agentId, 7),
   })
 
-  if (usageQuery.isLoading) {
-    return (
-      <div className='space-y-4'>
-        <div className='grid gap-3 sm:grid-cols-3'>
-          <Skeleton className='h-24 w-full' />
-          <Skeleton className='h-24 w-full' />
-          <Skeleton className='h-24 w-full' />
-        </div>
-        <Skeleton className='h-64 w-full' />
-      </div>
-    )
-  }
-
   const usage = usageQuery.data
   const series = usage?.series ?? []
+  const loading = usageQuery.isLoading
+  const failed = usageQuery.isError
+  // The shared metric card (SPEC "Metric card"), as on the Agents list.
+  const figures = [
+    { title: 'Sessions', icon: MessageSquare, tone: 'lake' as const, value: usage?.total_sessions },
+    { title: 'Tokens', icon: Coins, tone: 'teal' as const, value: usage?.total_tokens },
+    { title: 'Active users', icon: Users, tone: 'green' as const, value: usage?.total_active_users },
+  ]
 
   return (
-    <div className='space-y-6'>
-      <h2 className='type-title-section'>Usage over the last 7 days</h2>
+    <div className='flex flex-col gap-4'>
+      <section aria-label='Usage figures' className='grid gap-3 sm:grid-cols-3'>
+        {figures.map((figure) => (
+          <FigureCard
+            key={figure.title}
+            title={figure.title}
+            icon={figure.icon}
+            tone={figure.tone}
+            value={figure.value === undefined ? undefined : figure.value.toLocaleString('en-US')}
+            footer='Last 7 days'
+            loading={loading}
+            failed={failed}
+            menu={null}
+          />
+        ))}
+      </section>
 
-      <div className='grid gap-3 sm:grid-cols-3'>
-        <StatCard
-          icon={MessageSquare}
-          label='Total sessions'
-          value={usage?.total_sessions ?? 0}
-        />
-        <StatCard
-          icon={Coins}
-          label='Total tokens'
-          value={(usage?.total_tokens ?? 0).toLocaleString()}
-        />
-        <StatCard
-          icon={Users}
-          label='Total active users'
-          value={usage?.total_active_users ?? 0}
-        />
-      </div>
-
-      <div className='rounded-2xl border p-4'>
-        <div className='mb-4 flex items-center gap-2 text-sm text-muted-foreground'>
-          <Activity className='size-4' />
-          Sessions per day
-        </div>
-        <div className='h-64 w-full'>
-          <ResponsiveContainer width='100%' height='100%'>
-            <LineChart data={series} margin={{ top: 4, right: 12, bottom: 0, left: -20 }}>
-              <CartesianGrid strokeDasharray='3 3' stroke='var(--border)' vertical={false} />
-              <XAxis
-                dataKey='date'
-                tickFormatter={(value: string) => value.slice(5)}
-                tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <YAxis
-                allowDecimals={false}
-                tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <Tooltip
-                contentStyle={{
-                  background: 'var(--popover)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 12,
-                  fontSize: 12,
-                }}
-              />
-              <Line
-                type='monotone'
-                dataKey='sessions'
-                stroke='var(--chart-1)'
-                strokeWidth={2}
-                dot={{ r: 2 }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: typeof MessageSquare
-  label: string
-  value: string | number
-}) {
-  return (
-    <div className='rounded-2xl border p-4'>
-      <div className='flex items-center gap-2 text-sm text-muted-foreground'>
-        <Icon className='size-4' />
-        {label}
-      </div>
-      <div className='mt-2 type-figure-large'>{value}</div>
+      <LakeCard title='Sessions per day' description='Last 7 days'>
+        {loading ? (
+          <Skeleton className='h-64 w-full' />
+        ) : (
+          <div className='h-64 w-full'>
+            <ResponsiveContainer width='100%' height='100%'>
+              <LineChart data={series} margin={{ top: 4, right: 12, bottom: 0, left: -20 }}>
+                <CartesianGrid strokeDasharray='3 3' stroke='var(--border)' vertical={false} />
+                <XAxis
+                  dataKey='date'
+                  tickFormatter={(value: string) => value.slice(5)}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    background: 'var(--popover)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    fontSize: 12,
+                  }}
+                />
+                <Line
+                  type='monotone'
+                  dataKey='sessions'
+                  stroke='var(--chart-1)'
+                  strokeWidth={2}
+                  dot={{ r: 2 }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </LakeCard>
     </div>
   )
 }

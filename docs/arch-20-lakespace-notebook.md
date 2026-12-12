@@ -139,6 +139,14 @@ the shared workspaces they own or that are shared with one of their roles.
   through QueryService: batched `INSERT` / `INSERT OVERWRITE`, and LakeSpace's
   `MERGE INTO` (primary-key tables) with a literal source, values rendered by
   the proxy's escaping `sql_literal`.
+- **LakeSpace not attached.** When the runtime has no credential (no
+  `NOTEBOOK_PROXY_ADDRESS`, no proxy CA, an ended session) or the kernel's
+  attach fails, the runtime menu says why (`worker.NOT_SET_UP`,
+  `NOT_REACHABLE`, `SIGN_IN_AGAIN`) and the kernel's raw attach error goes to
+  the worker log only. A SQL cell or a `lakespace.connect()` call that names
+  `lakespace` then fails with `LakeSpaceUnavailable` / `LakeSpaceError` and
+  one plain message instead of DuckDB's catalog or binder error
+  (UI QA 2026-12-11, D5).
 - **Stages.** `con.put(data, "@stage/path/file.parquet|csv|json")` (or a local
   file) — the worker resolves the stage like SQL does, checks
   `check_stage_access(..., "write")` for the role, uploads through the stage

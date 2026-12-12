@@ -823,25 +823,13 @@ class TestPythonRunner:
         assert not await py_env.redis.keys(f"{data_tokens.DELEGATED_PREFIX}*")
 
     async def test_catalogs_on_a_delegated_connection(self):
-        class Cur(_Cursor):
-            async def fetchall(self):
-                if self.log and self.log[-1] == "SHOW CATALOGS":
-                    return [
-                        {"Catalog": "default_catalog", "Type": "Internal"},
-                        {"Catalog": "pg_shop", "Type": "Jdbc"},
-                    ]
-                return []
-
-        class Conn(_Conn):
-            def cursor(self, cursor_class=None, **_):
-                return Cur(self.log)
-
-        identity = python_task._Identity(session=None, connection=Conn())  # type: ignore[arg-type]
+        """The engine has no ``SHOW CATALOGS``: a run attaches LakeSpace's own
+        catalog and sends nothing on its connection (QA D14)."""
+        conn = _Conn()
+        identity = python_task._Identity(session=None, connection=conn)  # type: ignore[arg-type]
         catalogs = await python_task._catalogs(identity)
-        assert catalogs == [
-            {"name": "default_catalog", "type": "Internal"},
-            {"name": "pg_shop", "type": "Jdbc"},
-        ]
+        assert catalogs == [{"name": "default_catalog", "type": "Internal"}]
+        assert conn.log == []
 
     def test_output_keeps_the_tail(self, monkeypatch):
         monkeypatch.setattr(python_task, "OUTPUT_TAIL_CHARS", 10)

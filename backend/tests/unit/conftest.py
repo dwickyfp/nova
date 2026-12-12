@@ -202,3 +202,17 @@ def _no_held_engine_session(request, monkeypatch):
         yield
 
     monkeypatch.setattr(dataset_service, "held_engine_session", no_session)
+
+
+@pytest.fixture(autouse=True)
+def _process_local_consent(monkeypatch):
+    """Unit tests have no metadata database: the shared broker stays in memory.
+
+    Durable consent (PG ledger and wakeups) is exercised by
+    ``test_assistant_durable_consent.py`` with a ledger double and by the PG17
+    suite ``tests/integration/test_metadata_assistant_tool_consents.py``.
+    """
+    from app.modules.assistant.consent import consent_broker
+
+    monkeypatch.setattr(consent_broker, "_ledger", None)
+    monkeypatch.setattr(consent_broker, "_wakeups", None)

@@ -1,3 +1,4 @@
+import { formatDuration } from "@/lib/format"
 import { useCallback, useRef, useState } from "react";
 import { Check, Copy, Loader2, Play, Sparkle, TriangleAlert, UserCog } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -464,7 +465,7 @@ function summarize(result: QueryResponse, inline = false): string {
   if (result.row_count)
     parts.push(`${result.row_count} row${result.row_count === 1 ? "" : "s"}`);
   if (result.affected_rows) parts.push(`${result.affected_rows} affected`);
-  parts.push(`${Math.round(result.elapsed_ms)} ms`);
+  parts.push(formatDuration(result.elapsed_ms));
   if (inline && (result.rows?.length ?? 0) > INLINE_ROWS) parts.push(`first ${INLINE_ROWS} shown`);
   return parts.join(" · ");
 }

@@ -109,6 +109,12 @@ class MemoryConnections:
     async def upsert(self, row):
         self.rows[row["name"]] = dict(row)
 
+    async def create(self, row, *, credentials=None, by=None, binding=None):
+        # One transaction: the row and its credential are stored together or not at all.
+        self.rows[row["name"]] = dict(row)
+        if credentials is not None:
+            self.secrets[row["name"]] = credentials
+
     async def delete(self, name):
         self.rows.pop(name, None)
         self.secrets.pop(name, None)
@@ -163,6 +169,7 @@ def engine(monkeypatch):
     run = AsyncMock()
     monkeypatch.setattr(service.catalog_service, "_run_as_caller", run)
     monkeypatch.setattr(service.catalog_service, "_after_change", AsyncMock())
+    monkeypatch.setattr(connections, "gateway_connection_exists", AsyncMock(return_value=False))
     return run
 
 
@@ -325,6 +332,112 @@ async def test_a_gateway_refusal_records_no_connection(audits, engine, unbound):
         await _managed(svc)
     assert svc.repo.rows == {} and svc.repo.secrets == {}
     assert audits[-1]["action"] == "CREATE_CONNECTION" and audits[-1]["status"] == "ERROR"
+
+
+async def test_a_failed_gateway_check_records_nothing_and_undoes_the_gateway_connection(
+    audits, engine, monkeypatch
+):
+    """D2: a create that fails after the gateway step leaves no half-made connection."""
+    monkeypatch.setattr(connections, "gateway_binding", AsyncMock(
+        side_effect=CatalogError("The gateway could not verify the PostgreSQL connection")
+    ))
+    svc = _service()
+    with pytest.raises(CatalogError, match="could not verify"):
+        await _managed(svc)
+    assert svc.repo.rows == {} and svc.repo.secrets == {}
+    statements = [call.args[0] for call in engine.await_args_list]
+    assert statements[0].startswith('CREATE CONNECTION IF NOT EXISTS "pg_shop"')
+    assert statements[-1] == 'DROP CONNECTION IF EXISTS "pg_shop"'
+    assert audits[-1]["action"] == "CREATE_CONNECTION" and audits[-1]["status"] == "ERROR"
+
+
+async def test_a_failed_credential_write_records_nothing(audits, engine, unbound, monkeypatch):
+    svc = _service()
+
+    async def refuse(row, **_):
+        raise RuntimeError("metadata write failed")
+
+    monkeypatch.setattr(svc.repo, "create", refuse)
+    with pytest.raises(RuntimeError):
+        await _managed(svc)
+    assert svc.repo.rows == {} and svc.repo.secrets == {}
+    assert engine.await_args_list[-1].args[0] == 'DROP CONNECTION IF EXISTS "pg_shop"'
+
+
+async def test_a_gateway_connection_that_was_there_before_is_kept(
+    audits, engine, monkeypatch
+):
+    """Only the gateway connection this request made is removed again."""
+    monkeypatch.setattr(connections, "gateway_connection_exists", AsyncMock(return_value=True))
+    monkeypatch.setattr(connections, "gateway_binding", AsyncMock(
+        side_effect=CatalogError("The gateway connection does not match")
+    ))
+    svc = _service()
+    with pytest.raises(CatalogError):
+        await _managed(svc)
+    assert svc.repo.rows == {}
+    assert all("DROP" not in call.args[0] for call in engine.await_args_list)
+
+
+async def test_an_unknown_gateway_state_keeps_the_gateway_connection(
+    audits, engine, monkeypatch
+):
+    monkeypatch.setattr(connections, "gateway_connection_exists", AsyncMock(return_value=None))
+    monkeypatch.setattr(connections, "gateway_binding", AsyncMock(
+        side_effect=CatalogError("The gateway could not verify the PostgreSQL connection")
+    ))
+    svc = _service()
+    with pytest.raises(CatalogError):
+        await _managed(svc)
+    assert svc.repo.rows == {}
+    assert all("DROP" not in call.args[0] for call in engine.await_args_list)
+
+
+async def test_a_connection_recorded_meanwhile_keeps_its_gateway_connection(
+    audits, engine, unbound, monkeypatch
+):
+    svc = _service()
+
+    async def lose_race(row, **_):
+        svc.repo.rows[row["name"]] = {**row, "owner": "someone_else"}
+        raise RuntimeError("duplicate key")
+
+    monkeypatch.setattr(svc.repo, "create", lose_race)
+    with pytest.raises(RuntimeError):
+        await _managed(svc)
+    assert all("DROP" not in call.args[0] for call in engine.await_args_list)
+
+
+async def test_an_engine_error_while_binding_is_a_catalog_error(monkeypatch):
+    """The binding check answers 400 with the gateway's reason, not an engine error type."""
+    from contextlib import asynccontextmanager
+
+    from app.core.exceptions import StarRocksError
+    from app.modules.catalog import postgres_binding
+    from app.modules.catalog.sources import parse_endpoint
+
+    class Session:
+        async def execute(self, sql, *, role):
+            raise StarRocksError(
+                "SQL error: connection pg_shop does not exist "
+                "(LAKESPACE_OBJECT_NOT_FOUND, SQLSTATE 42P01)",
+                engine_error={"code": "LAKESPACE_OBJECT_NOT_FOUND"},
+            )
+
+    class Engine:
+        @asynccontextmanager
+        async def connect_as_caller(self, principal, password, *, identity):
+            yield Session()
+
+    import app.sql_frontend.engine as engine_port
+
+    monkeypatch.setattr(engine_port, "current_engine", lambda: Engine())
+    identity = SecurityContext("lakespace_admin", "ACCOUNTADMIN")
+    with pytest.raises(CatalogError, match="does not exist"):
+        await postgres_binding.gateway_binding(
+            "pg_shop", identity, parse_endpoint("postgres", "pg:5432/shop")
+        )
+    assert await postgres_binding.gateway_connection_exists("pg_shop", identity) is False
 
 
 async def test_a_linked_database_names_its_connection_and_no_credential(

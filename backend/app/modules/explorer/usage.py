@@ -5,17 +5,21 @@ transaction: row-level security shows an administration role every statement
 and anyone else only their own under the active role, so a figure never
 reveals another person's work to a caller who could not see it in Audit.
 
-A statement counts for a relation when its text names it in full
+Only statements that ran count (a failed statement read nothing), and every
+page (catalog, schema, table) counts with :func:`count_statements`, so their
+figures agree. A statement counts for a relation when its text names it in full
 (``catalog.database.name``), or by a shorter name in a statement run where
 that name reaches it: ``database.name`` in the catalog, ``name`` alone in the
-catalog and database. Text matching is how LakeSpace's own lineage harvest
-reads statements too.
+catalog and database: the name as a whole identifier, never as part of a
+longer one (``orders`` is not ``orders_archive``). Text matching is how
+LakeSpace's own lineage harvest reads statements too.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -83,12 +87,65 @@ def names_relation(
     if qualified.search(sql):
         return True
     if catalog is not None:
-        if event_schema is not None and event_schema.casefold() != database.casefold():
+        # A bare name resolves only in the schema the statement ran in; with
+        # no recorded schema it cannot be told apart from a same-named
+        # relation elsewhere, so it is not counted (QA D11).
+        if event_schema is None or event_schema.casefold() != database.casefold():
             return False
     elif event_database is not None and event_database.casefold() != database.casefold():
         return False
     bare = re.compile(rf"(?<![\w.`]){re.escape(name)}(?![\w`])|`{re.escape(name)}`", re.IGNORECASE)
     return bool(bare.search(sql))
+
+
+def _failed(row: dict) -> bool:
+    return str(row.get("status") or "").upper() == "ERROR"
+
+
+def count_statements(
+    rows: list[dict], catalog: str, relations: Iterable[tuple[str, str]]
+) -> tuple[Counter[tuple[str, str]], dict[tuple[str, str], set[str]]]:
+    """Statements and readers per ``(schema, name)`` relation of ``catalog``.
+
+    Each statement that ran counts once per relation it names (see
+    :func:`names_relation`); a statement read twice (two batches of words) or
+    one that failed is not counted. The catalog, schema and table pages all
+    count with this, so their figures agree.
+    """
+    wanted = list(relations)
+    engine = _engine(catalog)
+    counts: Counter[tuple[str, str]] = Counter()
+    readers: dict[tuple[str, str], set[str]] = {}
+    seen: set[tuple[Any, ...]] = set()
+    for row in rows:
+        if _failed(row):
+            continue
+        sql = str(row.get("sql_text") or "")
+        key = (row.get("event_time"), row.get("user_name"), sql)
+        if key in seen:
+            continue
+        seen.add(key)
+        folded = sql.casefold()
+        for schema, name in wanted:
+            if name.casefold() not in folded:
+                continue
+            if names_relation(sql, schema, name, row.get("database_name"), catalog=engine,
+                              event_schema=row.get("schema_name")):
+                counts[(schema, name)] += 1
+                if row.get("user_name"):
+                    readers.setdefault((schema, name), set()).add(str(row["user_name"]))
+    return counts, readers
+
+
+async def statements_naming(
+    user: dict, words: Iterable[str], since: datetime
+) -> list[dict]:
+    """Statements whose text holds any of ``words``, read 32 words a query."""
+    ordered = sorted(set(words))
+    rows: list[dict] = []
+    for start in range(0, len(ordered), 32):
+        rows.extend(await _events(user, "", tuple(ordered[start : start + 32]), since))
+    return rows
 
 
 #: The last prefix covers the service principals created before the rename.
@@ -207,8 +264,9 @@ async def table_usage(
     rows = [
         row
         for row in await _events(user, database, (table,), since)
-        if names_relation(row["sql_text"] or "", database, table, row.get("database_name"),
-                          catalog=_engine(catalog), event_schema=row.get("schema_name"))
+        if not _failed(row)
+        and names_relation(row["sql_text"] or "", database, table, row.get("database_name"),
+                           catalog=_engine(catalog), event_schema=row.get("schema_name"))
     ]
     queries: Counter[str] = Counter()
     roles: Counter[str] = Counter()
@@ -303,25 +361,13 @@ async def database_usage(
 ) -> DatabaseUsageResponse:
     """Per-table statement and reader counts for tables the caller can list."""
     since = (now or datetime.now(UTC)) - timedelta(days=days)
-    counts: dict[str, int] = dict.fromkeys(tables, 0)
-    readers: dict[str, set[str]] = {name: set() for name in tables}
+    counted: Counter[tuple[str, str]] = Counter()
+    read_by: dict[tuple[str, str], set[str]] = {}
     if tables:
-        # One read: every statement that names any listed table (at most 32 words a query).
-        rows: list[dict] = []
-        for start in range(0, len(tables), 32):
-            rows.extend(await _events(user, database, tuple(tables[start : start + 32]), since))
-        seen: set[tuple[Any, ...]] = set()
-        for row in rows:
-            key = (row["event_time"], row.get("user_name"), row["sql_text"])
-            if key in seen:
-                continue
-            seen.add(key)
-            for name in tables:
-                if names_relation(row["sql_text"] or "", database, name, row.get("database_name"),
-                                  catalog=_engine(catalog), event_schema=row.get("schema_name")):
-                    counts[name] += 1
-                    if row.get("user_name"):
-                        readers[name].add(str(row["user_name"]))
+        counted, read_by = count_statements(
+            await statements_naming(user, tables, since), catalog,
+            [(database, name) for name in tables],
+        )
     changes: list[ChangeItem] = []
     for row in await _events(user, database, ("CREATE", "DROP", "ALTER"), since):
         if str(row.get("status") or "").upper() == "ERROR":
@@ -339,8 +385,8 @@ async def database_usage(
         tables=[
             TableUsageRow(
                 name=name,
-                queries=counts[name],
-                readers=len(readers[name]),
+                queries=counted[(database, name)],
+                readers=len(read_by.get((database, name), ())),
                 owner=owners.get(name),
                 policies=policies.get(name, []),
             )

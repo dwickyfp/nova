@@ -20,10 +20,10 @@ export function PasswordInput({
   const [showPassword, setShowPassword] = React.useState(false)
 
   return (
-    <div className={cn('relative rounded-md', className)}>
+    <div className='relative'>
       <Input
         type={showPassword ? 'text' : 'password'}
-        className='pe-8'
+        className={cn('pe-8', className)}
         ref={ref}
         disabled={disabled}
         {...props}
@@ -33,10 +33,12 @@ export function PasswordInput({
         size='icon-sm'
         variant='ghost'
         disabled={disabled}
+        aria-pressed={showPassword}
         className='absolute inset-e-[3px] top-1/2 -translate-y-1/2 text-muted-foreground'
         onClick={() => setShowPassword((prev) => !prev)}
       >
-        {showPassword ? <Eye /> : <EyeOff />}
+        {/* The icon names the action, like the label: an open eye shows. */}
+        {showPassword ? <EyeOff /> : <Eye />}
         <span className='sr-only'>
           {showPassword ? 'Hide password' : 'Show password'}
         </span>

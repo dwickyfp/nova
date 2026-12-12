@@ -59,8 +59,8 @@ async def test_live_preview_rechecks_role_and_preserves_caller(monkeypatch, call
     else:
         assert result == {"columns": ["email"], "rows": [["xxxx"]], "count": 21}
         assert [call.args[0] for call in execute.await_args_list] == [
-            "SELECT * FROM `db`.`orders` LIMIT 3",
-            "SELECT COUNT(*) FROM `db`.`orders`",
+            'SELECT * FROM "db"."orders" LIMIT 3',
+            'SELECT COUNT(*) FROM "db"."orders"',
         ]
         for call in execute.await_args_list:
             assert call.kwargs["connection"] is connection

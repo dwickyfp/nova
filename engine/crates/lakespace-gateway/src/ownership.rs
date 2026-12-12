@@ -295,14 +295,20 @@ impl OwnerLookup for StoreOwners {
             .map(|(_, role)| role))
     }
 
-    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+    async fn transfer(
+        &self,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+        drop_grants: bool,
+    ) -> Result<()> {
         let Some(id) = self.catalog.live(object).await? else {
             return Err(LakeSpaceError::new(
                 ErrorCode::ObjectNotFound,
                 format!("{object} does not exist"),
             ));
         };
-        self.store.transfer(&id, role, actor).await
+        self.store.transfer(&id, role, actor, drop_grants).await
     }
 
     async fn transfer_catalog_object(
@@ -311,6 +317,7 @@ impl OwnerLookup for StoreOwners {
         object: &Securable,
         role: &str,
         actor: &Actor,
+        drop_grants: bool,
     ) -> Result<()> {
         let catalog = self.catalog.writable_catalog().ok_or_else(|| {
             LakeSpaceError::new(
@@ -329,7 +336,9 @@ impl OwnerLookup for StoreOwners {
             .await?
             .filter(|r| matches_kind(r.kind, kind))
             .ok_or_else(missing)?;
-        self.store.transfer(&record.id, role, actor).await?;
+        self.store
+            .transfer(&record.id, role, actor, drop_grants)
+            .await?;
         publish_owner(catalog, &record, role).await
     }
 }
@@ -634,15 +643,36 @@ pub async fn with_store_owners(
     }
     let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
     Ok(StoreBacked {
-        provider: Arc::new(WithOwners {
-            inner: provider,
-            owners: Arc::new(StoreOwners::new(catalog, store)),
-            grants: Some(grants.clone()),
+        provider: over_store(
+            provider,
+            Arc::new(StoreOwners::new(catalog, store)),
+            grants.clone(),
             impersonations,
             store_only,
-        }),
+        ),
         grants: Some(grants),
         refresh: Some(refresh),
+    })
+}
+
+/// `provider` with the policy store's `owners`, `grants` (with their row
+/// access and masking policies) and `impersonations` added, as
+/// [`with_store_owners`] serves it. With `store_only` the store is the only
+/// source of grants: a read it grants, or an owner's read, is the table
+/// itself under the store's policies.
+pub fn over_store(
+    provider: Arc<dyn PolicyProvider>,
+    owners: Arc<dyn OwnerLookup>,
+    grants: Arc<crate::store_grants::StoreGrants>,
+    impersonations: Arc<dyn ImpersonationGrants>,
+    store_only: bool,
+) -> Arc<dyn PolicyProvider> {
+    Arc::new(WithOwners {
+        inner: provider,
+        owners,
+        grants: Some(grants),
+        impersonations,
+        store_only,
     })
 }
 

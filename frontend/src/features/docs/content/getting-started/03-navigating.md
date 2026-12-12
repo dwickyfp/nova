@@ -10,12 +10,15 @@ changed in your own work. Only you see your Home layout and your pins.
 
 | Part | What it does |
 | --- | --- |
-| Figures | **Queries today** (the queries you ran), **Rows scanned** (rows your queries read; shown as a dash where the query engine does not report it), **Failed tasks** (failed runs of task graphs your role can see) and **AI tokens** (tokens Astro and your agents used for you), each against an earlier period. Each figure's **...** menu has **View queries**, a link to the matching monitoring page, **Add to a dashboard**, **Compare with** (**Yesterday** or **Same day last week**) and **Hide from Home**. **Add to a dashboard** puts the figure on the first page of a dashboard you can edit, as a text card with its value at that moment; the card does not update. |
+| Figures | **Queries today** (the queries you ran), **Rows scanned** (rows your queries read; shown as a dash marked **Not recorded** where the query engine does not report it), **Failed tasks** (failed runs of task graphs your role can see) and **AI tokens** (tokens Astro and your agents used for you), each against an earlier period. Each figure's **...** menu has **View queries**, a link to the matching monitoring page, **Add to a dashboard**, **Compare with** (**Yesterday** or **Same day last week**) and **Hide from Home**. **Add to a dashboard** puts the figure on the first page of a dashboard you can edit, as a text card with its value at that moment; the card does not update. |
 | **Query volume** | Your queries per hour today, drawn against the same day last week. |
 | **Pinned** | Files, dashboards, agents and semantic views you pinned. Each pin shows its kind and a count where there is one: a dashboard's widgets, the questions you asked an agent, or a semantic view's metrics. Click **+** to search for one and pin it; click a pinned item again in that list to unpin it. You can pin up to 12 items. An item you can no longer open drops off the list. |
 | **Recent work** | Your saved files, notebooks and dashboards, newest first. **Queries** lists your recent query runs with the role each ran as, with failed runs marked; **Notebooks** and **Dashboards** show only those. Click a row to open it. |
 | **Activity** | Recent role grants, model training and task runs. Security and user administrators see everyone's; other roles see their own. |
 | **Astro suggestions** | Hidden at first. Example questions from the agents your role can use; click one to ask Astro. |
+
+If a part cannot load, it says so and offers **Try again**; nothing you saved
+is lost.
 
 **Customize** opens **Customize Home**: switch each part on or off, drag a part
 (or use the arrow keys on its handle) to reorder it, and pick the **Metric
@@ -122,6 +125,9 @@ see what happened to your work:
 - a dashboard comment by someone else in the last 30 days that mentions you as
   **@** followed by your username, on a dashboard you can view in your active
   role.
+- an Autopilot suggestion an administrator sent you in the last 30 days,
+  because it would change a query you run. If your active role can open
+  **Queries**, **View suggestion** opens it on the **Autopilot** tab.
 
 Unread items carry a dot. Click an item to mark it read, or click **Mark all as
 read**. Choose **All**, **Unread** or **Mentions** to filter the list; items
@@ -142,8 +148,9 @@ Linux), and type at least two letters. The results are:
 - the pages and settings that match, including **Customize sidebar** and
   **Connection details**.
 - **Actions**: **Ask Astro about** what you typed starts a new Astro chat about
-  the first table found, and **New query on** what you typed creates a SQL file
-  that reads that table and opens it. Hold ⌥ (Alt) and press **N** or **Q** to
+  the first table found. When a table, view or materialized view matches,
+  **New query on** that table creates a SQL file that reads it and opens it;
+  pages and settings never offer it. Hold ⌥ (Alt) and press **N** or **Q** to
   run them from the keyboard.
 
 Use the arrow keys to move and Enter to open. ⌘Enter (Ctrl+Enter) opens a

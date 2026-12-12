@@ -75,9 +75,9 @@ function TableShell({ children, footer, rows, onScroll }: {
 
 function SearchField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return <div className='relative w-full sm:w-[220px]'>
-    <Search aria-hidden='true' className='pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground' />
+    <Search aria-hidden='true' className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
     <Input type='search' aria-label={label} placeholder={label} value={value}
-      onChange={(event) => onChange(event.target.value)} className='h-[26px] w-full ps-7' />
+      onChange={(event) => onChange(event.target.value)} className='h-[26px] w-full rounded-(--radius-nav) border-shell ps-[27px]' />
   </div>
 }
 

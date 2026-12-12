@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Brain, ChartLine, Eye, Loader2, MoreHorizontal, Plus, Trash2, Zap } from 'lucide-react'
+import { Brain, ChartLine, Eye, Loader2, MoreHorizontal, Search, Trash2, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,6 +21,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { MetricCard } from '@/components/ui/metric-card'
 import { StatusBadge } from '@/components/ui/status-badge'
+import { Trend } from '@/components/ui/lake-kit'
 import { api } from '@/lib/api-client'
 import {
   ContextChip,
@@ -49,6 +50,9 @@ import { listScopedAliases, type ScopedAlias } from './model-scope'
 import { TrainModelDialog } from './train-model-dialog'
 
 type Segment = 'all' | 'serving' | 'training'
+
+/** SPEC Trend: the arrow and colour follow the sign of the change. */
+const trendOf = (delta: number) => (delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat')
 
 /** The best score across models that report the most common headline metric. */
 function bestScore(models: ModelInfo[]) {
@@ -213,7 +217,7 @@ export function ModelsTab({
           icon={Zap}
           tone='success'
           value={loading ? '—' : compactNumber(predictions)}
-          trend={growth === null ? undefined : <StatusBadge tone='neutral'>{growth > 0 ? '+' : ''}{growth}%</StatusBadge>}
+          trend={growth === null ? undefined : <Trend direction={trendOf(growth)} text={`${growth > 0 ? '+' : ''}${growth}%`} />}
           hint='Last 7 days'
         />
         <MetricCard
@@ -221,9 +225,8 @@ export function ModelsTab({
           icon={ChartLine}
           className='[&>div:first-child>span]:bg-tile-teal-bg [&>div:first-child>span]:text-tile-teal'
           value={best ? formatMetric(best.value) : '—'}
-          trend={best?.delta != null && <StatusBadge tone='neutral'>
-            {best.delta > 0 ? '+' : ''}{formatMetric(best.delta)}
-          </StatusBadge>}
+          trend={best?.delta != null && <Trend direction={trendOf(best.delta)}
+            text={`${best.delta > 0 ? '+' : ''}${formatMetric(best.delta)}`} />}
           hint={best ? `${best.model.model_name} v${best.model.latest_version ?? 1}` : 'No scored model yet'}
         />
       </div>
@@ -232,14 +235,17 @@ export function ModelsTab({
         title='Models'
         right={
           <>
-            <Input
-              type='search'
-              aria-label='Search models'
-              placeholder='Search models'
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className='h-[26px] w-[200px]'
-            />
+            <div className='relative w-[200px]'>
+              <Search aria-hidden className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
+              <Input
+                type='search'
+                aria-label='Search models'
+                placeholder='Search models'
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className='h-[26px] rounded-(--radius-nav) border-shell ps-[27px]'
+              />
+            </div>
             <SegmentedFilter<Segment>
               label='Show models'
               value={segment}
@@ -276,14 +282,6 @@ export function ModelsTab({
             models.length === 0
               ? 'Train a classification or regression model from a SQL query.'
               : 'Clear the search or choose All to see every model.'
-          }
-          action={
-            models.length === 0 ? (
-              <Button variant='outline' onClick={() => setTrainOpen(true)}>
-                <Plus />
-                Train model
-              </Button>
-            ) : undefined
           }
         />
       ) : (
@@ -340,15 +338,18 @@ export function ModelsTab({
                           <Eye />
                           View versions
                         </DropdownMenuItem>
-                        <DropdownMenuItem disabled={!model.metadata_revision} onClick={() => {
-                          setEditing(model)
-                          setDescription(model.description ?? '')
-                        }}>Edit description</DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant='destructive' onClick={() => setDeleteDialog(model)}>
-                          <Trash2 />
-                          Delete model
-                        </DropdownMenuItem>
+                        {/* Only the owner changes or deletes a model; a shared one is used, not managed. */}
+                        {!model.access || model.access === 'owner' ? <>
+                          <DropdownMenuItem disabled={!model.metadata_revision} onClick={() => {
+                            setEditing(model)
+                            setDescription(model.description ?? '')
+                          }}>Edit description</DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant='destructive' onClick={() => setDeleteDialog(model)}>
+                            <Trash2 />
+                            Delete model
+                          </DropdownMenuItem>
+                        </> : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </>

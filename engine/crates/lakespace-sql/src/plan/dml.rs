@@ -62,6 +62,11 @@ pub struct InsertColumn {
     pub nullable: bool,
     /// The column has a write default (not served by `INSERT` yet).
     pub has_default: bool,
+    /// The write default's value, when the store can give it as a value of
+    /// the column's type. `MERGE ... INSERT ALL BY NAME` writes it into the
+    /// columns the source does not name; a default without a value is
+    /// refused there.
+    pub write_default: Option<ScalarValue>,
     /// The column's Arrow extension type, as field metadata
     /// (`ARROW:extension:name`): a `VARIANT` or `UUID` column's. Empty for
     /// other columns.

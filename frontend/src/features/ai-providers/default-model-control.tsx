@@ -142,6 +142,7 @@ export function DefaultModelControl({
         {canEdit && (
           <Button
             variant="outline"
+            size="lg"
             aria-label="Save default"
             onClick={() => void save()}
             disabled={

@@ -96,8 +96,12 @@ class TestEngineErrorCarriesNoCredentials:
     def test_envelope_and_type_are_preserved(self, error_client):
         payload = error_client.get("/__engine_error").json()
 
-        assert payload["type"] == "StarRocksError"
+        # An engine failure is named neutrally, never by the legacy class name.
+        assert payload["type"] == "EngineError"
         assert set(payload) == {"detail", "type"}
+
+    def test_other_errors_keep_their_class_name(self, error_client):
+        assert error_client.get("/__forbidden").json()["type"] == "ForbiddenSQLError"
 
     def test_redaction_is_value_only(self, error_client):
         """A client must still be able to read *why* the statement failed."""

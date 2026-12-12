@@ -70,7 +70,8 @@ export function FigureCard({
           aria-hidden="true"
           className={cn("hidden size-[22px] shrink-0 items-center justify-center rounded-sm lg:flex", tileClass[tone])}
         >
-          <Icon className="size-4" />
+          {/* SPEC "Metric card": a 13 px icon on the 22 px tile. */}
+          <Icon className="size-[13px]" />
         </span>
         <h2 className="min-w-0 flex-1 truncate type-caption text-ink-secondary lg:type-body-medium lg:text-foreground">{title}</h2>
         <span className="hidden lg:contents">{menu}</span>

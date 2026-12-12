@@ -133,6 +133,9 @@ describe("UserAuthForm", () => {
       )
       .toBeInTheDocument();
     await expect
+      .element(screen.getByText("You can't reuse any of your last three passwords."))
+      .toBeInTheDocument();
+    await expect
       .element(
         screen.getByRole("button", { name: /^Change password$/i }),
       )

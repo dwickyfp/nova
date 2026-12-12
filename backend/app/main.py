@@ -33,7 +33,6 @@ from app.modules.agents.studio_router import router as studio_router
 from app.modules.ai_ml.router import router as ai_router
 from app.modules.assistant.router import router as assistant_router
 from app.modules.auth.router import router as auth_router
-from app.modules.backup.router import router as backup_router
 from app.modules.catalog.connections_router import router as catalog_connections_router
 from app.modules.catalog.credential_broker import router as credential_broker_router
 from app.modules.catalog.metadata_router import router as catalog_metadata_router
@@ -66,7 +65,6 @@ from app.modules.ontology.router import router as ontology_router
 from app.modules.pipes.router import router as pipes_router
 from app.modules.query.router import router as query_router
 from app.modules.query_autopilot.router import router as query_autopilot_router
-from app.modules.resource_groups.router import router as resource_groups_router
 from app.modules.search.router import router as global_search_router
 from app.modules.stages.router import router as stages_router
 from app.modules.streams.router import router as streams_router
@@ -321,19 +319,10 @@ def create_app() -> FastAPI:
     app.include_router(notebooks_router, prefix=f"{prefix}/notebooks", tags=["notebooks"])
     app.include_router(monitoring_router, prefix=f"{prefix}/monitoring", tags=["monitoring"])
     app.include_router(functions_router, prefix=f"{prefix}/functions", tags=["functions"])
-    # Resource groups / warehouses (roadmap #16). Quota enforcement is the
-    # engine's; LakeSpace only configures and reads back its usage.
-    app.include_router(
-        resource_groups_router,
-        prefix=f"{prefix}/resource-groups",
-        tags=["resource-groups"],
-    )
-    # Session/global variables browser + SET (roadmap #8).
+    # The engine's parameters: read with DESCRIBE SESSION, set with ALTER
+    # SESSION/ACCOUNT. StarRocks resource groups and backup repositories are
+    # retired: the engine has neither (see /docs Protect and restore data).
     app.include_router(variables_router, prefix=f"{prefix}/variables", tags=["variables"])
-    # Backup / restore / recycle bin (roadmap #7). Mutations are gated to
-    # backup-admin roles in the router; the engine's REPOSITORY privilege is the
-    # second gate because every statement runs on the caller's connection.
-    app.include_router(backup_router, prefix=f"{prefix}/backup", tags=["backup"])
     app.include_router(tasks_router, prefix=f"{prefix}/tasks", tags=["tasks"])
     # LakeSpace orchestration metadata (CREATE TASK graphs/runs) — distinct from
     # `/tasks`, which reads StarRocks' native task surface. Read-only.

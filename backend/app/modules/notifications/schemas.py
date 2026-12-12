@@ -7,7 +7,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-NotificationKind = Literal["task", "share", "health", "access", "astro", "mention"]
+NotificationKind = Literal[
+    "task", "share", "health", "access", "astro", "mention", "autopilot"
+]
 
 
 class NotificationItem(BaseModel):
@@ -21,7 +23,7 @@ class NotificationItem(BaseModel):
     detail: str | None = None
     read: bool = False
     # What the item opens, by its opaque id: a task graph, workspace, agent, alert,
-    # role, Studio thread or dashboard.
+    # role, Studio thread, dashboard or Autopilot suggestion.
     target_id: str | None = None
 
 

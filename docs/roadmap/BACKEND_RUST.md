@@ -1,5 +1,7 @@
 # LakeSpace hybrid backend roadmap
 
+Status on 2026-12-11: **BR0 built** in #774 (`engine/crates/lakespace-server`, its route manifest and the CI job `backend-performance`). Its exit evidence (paired baseline, SSE resume and cancel parity through the proxy) is not recorded yet. BR1–BR5 have not started; they are multi-week waves (table below), not leftovers of W5.
+
 On 5 December 2026 the owner chose Rust for the data plane and Python for AI/ML and notebook execution. After W5, `lakespace-server` will become the single public HTTP entry point. It will forward existing routes to FastAPI first, then take ownership one route at a time. Rust and Python run in separate processes, without PyO3 embedding in the server. The analytical engine remains `lakespace-gateway`. This is a delivery plan. The measurements below describe the current FastAPI app with mock dependencies.
 
 The [source inventory](#source-inventory) covers 804 Python files, 296,863 lines and 642 HTTP registrations at `f1d4953c`. W5/R11 removes the generated parser and moves parsing, binding and classification to the gateway. Porting the 71,913 lines under `sql_dialect/grammar` would duplicate that work. Recount the surviving handlers and their callers at the W5 release tag. [W5 cutover plan](../architecture/native-engine/W5_CUTOVER_PLAN.md)

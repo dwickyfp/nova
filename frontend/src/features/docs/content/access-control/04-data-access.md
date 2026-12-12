@@ -31,7 +31,7 @@ four tabs:
 | --- | --- |
 | **Rules** | The three steps above, as cards, and every rule LakeSpace has written, for review. |
 | **Check access** | What one person really gets from one table under one role. |
-| **History** | Every access change made in LakeSpace: who changed it, which rule or role, and what changed. |
+| **History** | Every access change, made on this page or in SQL: who changed it, which rule or role, and what changed. |
 | **Roles** | Every role with its description and number of **People**, plus **Create a role**. |
 
 Next to the page title, a status shows **Enforcing** when the policy store is healthy (or
@@ -48,8 +48,9 @@ to the step before.
 ## Step 1: Let a role use a table
 
 1. On the **Rules** tab, click **Let a role use a table**.
-2. Choose the **Role**, the **Database**, and
-   the **Table**.
+2. Choose the **Role**, then the **Database**, the **Schema** and the
+   **Table**. Tables are listed once you pick a schema; picking another
+   database or schema clears the fields after it.
 3. In **Allowed to**, choose what the role may do: **Read**, **Add rows**,
    **Change rows**, **Delete rows**. **Read** is selected for you.
 4. Click **Review**, check the summary, then click **Give access**. LakeSpace
@@ -72,7 +73,7 @@ A row limit shows one person, under one role, only the rows whose column value
 is in their list.
 
 To narrow a whole role, open **Show only some rows**, enter a **Rule name**,
-choose the table and role, and enter a column with an integer list in **Rows
+choose the **Database**, **Schema** and **Table** and the role, and enter a column with an integer list in **Rows
 to show**. The named condition applies alongside the existing per-person
 scope. A member needs to satisfy both. Use **Add a role** to select one target per save. The confirmation names the role and says when the gateway picks the rule up. **Preview rows** shows matching rows
 and counts within your current access when you can activate the selected role.
@@ -81,7 +82,7 @@ To set a person’s scope values:
 
 1. On the **Rules** tab, click **Show only some rows**. Select **Set per-person scope values**, then choose the **Person**
    and the **Role** they work under.
-2. Choose the **Database** and **Table**.
+2. Choose the **Database**, **Schema** and **Table**.
 3. In **Limit by**, choose what to limit by, for example `city`. **Matching
    column** fills in with the same column; change it if the table names it
    differently.
@@ -115,7 +116,7 @@ The Surabaya row is not shown. (The email column is hidden by step 3.)
 ## Step 3: Hide a sensitive column
 
 1. On the **Rules** tab, click **Hide a sensitive column**. Choose the
-   **Role**, **Database**, **Table**, and **Column**.
+   **Role**, **Database**, **Schema**, **Table**, and **Column**.
 2. In **Show values as**, choose how the column appears:
 
    | Choice | What people see |
@@ -135,13 +136,13 @@ The **Rules** tab lists every rule with its **Rule** name, **Kind** (**Allow**,
 **Row filter**, or **Mask**), what it **Applies to**, and its **Roles**. Choose
 **Allow**, **Row filters**, or **Masks** above the list to show one kind, and
 search with **Search rules**. Click a rule to read its details beside the
-list. Rules are read-only here; change one by writing a new rule or with SQL.
+list, including the **Database**, **Schema** and **Table** it applies to. Rules are read-only here; change one by writing a new rule or with SQL.
 
 ## Check what a person really gets
 
 1. Open the **Check access** tab.
 2. Choose **Role** to check one of your roles, or **User** to select a person.
-   Choose the role, database and table.
+   Choose the role, then the **Database**, **Schema** and **Table**.
 3. Click **Check**.
 
 The result says whether the role can read the table, with how many row
@@ -154,8 +155,9 @@ its **Kind** and **Effect**. The **What ROLE gets** panel shows:
 | **Rows shown** | `city IN ('Bandung','Jakarta')` |
 | **Hidden columns** | `email (show as xxxx)` |
 
-For a role you can activate, **What ROLE sees** shows up to three rows from
-your own session with current filters and masks applied. Checking another
+For a role you can activate, **What ROLE sees** shows up to three rows of
+that table from your own session with current filters and masks applied.
+**Preview rows** in **Show only some rows** reads the same table. Checking another
 person or a role you cannot activate shows the policy effects only.
 
 Open a mask in **Rules** and select **Preview** to compare synthetic examples.
@@ -163,11 +165,22 @@ Both tables use sample values.
 
 ## See what changed
 
-Open the **History** tab. Each row shows **When**, **Changed by**, the **Rule
-or role**, the kind of **Change** (**Created**, **Changed**, or **Removed**),
-and **What changed** in words. **View** opens the full record on the
-[Audit](/docs/access-control/audit) page. Search with **Search rules or
-people**.
+Open the **History** tab. It lists the access changes of the **Last 30 days**;
+pick another period in the date filter. Each row shows **When**, **Changed
+by**, the **Rule** or role, the kind of **Change** (**Created**, **Changed**,
+or **Removed**), and **What changed** in words. **View** opens the full record
+on the [Audit](/docs/access-control/audit) page. Search with **Search rules or
+people**, or narrow the list with **Changed by**.
+
+The list covers grants and revokes, roles and who holds them, row filters and
+masks, whether they were made on this page, in a worksheet, or from another
+SQL client. A change made on this page is listed once, in the page's words. A
+change made in SQL is named from the record LakeSpace keeps of it, for example
+*Granted SELECT on a table to analyst*.
+
+History reads the [Audit](/docs/access-control/audit) record, so it needs a
+role that may read Audit, such as `SECURITYADMIN` or `ACCOUNTADMIN`. Under
+another role the tab says *Your role cannot read the history*.
 
 ## Take access away
 

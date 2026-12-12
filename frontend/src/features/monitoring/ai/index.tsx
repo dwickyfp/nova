@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -138,9 +139,10 @@ function Filter({
         value={value || "__all__"}
         onValueChange={(next) => onChange(next === "__all__" ? "" : next)}
       >
+        {/* 26 high: these sit in a header or toolbar row of 26 px buttons. */}
         <SelectTrigger
           aria-label={label}
-          className="w-full min-w-0 [&>span]:truncate"
+          className="h-[26px] w-full min-w-0 [&>span]:truncate"
         >
           <SelectValue />
         </SelectTrigger>
@@ -198,7 +200,7 @@ function TokenTrend({ data }: { data: AIUsage }) {
       {data.summary.reported_activities === 0 ? (
         <EmptyState
           title="No reported tokens"
-          description="Activities without token metadata are listed below. Their usage is unavailable."
+          description="These activities did not report token counts."
         />
       ) : (
         <div
@@ -273,10 +275,8 @@ function DailyBreakdown({ data }: { data: AIUsage }) {
   return (
     <details className="group mt-2">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 type-caption-medium text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          aria-hidden="true"
-          className="size-3 transition-transform group-open:rotate-90"
-        />
+        <ChevronRight aria-hidden="true" className="size-3 group-open:hidden" />
+        <ChevronDown aria-hidden="true" className="hidden size-3 group-open:block" />
         Daily breakdown
       </summary>
       <Table aria-label="Daily token breakdown" className="mt-2">
@@ -344,7 +344,7 @@ function Ranking({
       {ranked.length === 0 ? (
         <EmptyState
           title="No attributed token usage"
-          description="No named entry reported tokens in this selection."
+          description="Nothing in this period reported tokens."
         />
       ) : (
         <ol className="flex flex-col gap-1">
@@ -471,7 +471,7 @@ export function AIUsageDashboard({
         {data.actions.length === 0 ? (
           <EmptyState
             title="No actions in this selection"
-            description="Saved assistant turns and audited AI SQL appear here."
+            description="Nothing ran in this period."
           />
         ) : (
           <TableCard className="overflow-x-auto">
@@ -668,10 +668,8 @@ export function AIUsageDashboard({
         </div>
         <details className="group mt-3">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 type-caption-medium text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            <ChevronRight
-              aria-hidden="true"
-              className="size-3 transition-transform group-open:rotate-90"
-            />
+            <ChevronRight aria-hidden="true" className="size-3 group-open:hidden" />
+            <ChevronDown aria-hidden="true" className="hidden size-3 group-open:block" />
             Source availability
           </summary>
           <Table aria-label="AI usage source availability" className="mt-2">
@@ -988,7 +986,7 @@ export function MonitoringAI() {
             restricted
               ? "Switch to an administrator role to view usage across users."
               : query.isError
-                ? "Could not load AI usage. Try again later."
+                ? "Could not load AI usage. Retry in a moment."
                 : null
           }
         />
@@ -997,56 +995,7 @@ export function MonitoringAI() {
           className="@container/ai flex min-w-0 flex-col gap-4"
           aria-busy={query.isFetching}
         >
-          {query.isPending && (
-            <SkeletonRows rows={6} label="Loading AI usage history" />
-          )}
-          {query.isError && (
-            <EmptyState
-              variant="error"
-              title={
-                restricted
-                  ? "Administrator access required"
-                  : "Could not load AI usage"
-              }
-              description={
-                restricted
-                  ? "Switch to an administrator role to view usage across users."
-                  : data
-                    ? "The last refresh failed. The dashboard below shows the previous snapshot."
-                    : "Usage history is temporarily unavailable. Retry to load the dashboard."
-              }
-              action={
-                !restricted && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void query.refetch()}
-                  >
-                    Retry
-                  </Button>
-                )
-              }
-            />
-          )}
-          {data && !restricted && (
-            <>
-              {data.total === 0 && (
-                <EmptyState
-                  title={
-                    data.partial
-                      ? "No activity in the available records"
-                      : "No AI activity in this selection"
-                  }
-                  description={
-                    filtered
-                      ? "Clear the filters or choose a longer period."
-                      : "Saved assistant turns and audited AI SQL will appear here as you use LakeSpace."
-                  }
-                />
-              )}
-              <AIUsageDashboard data={data} setFilter={setFilter} />
-            </>
-          )}
+          {/* Filters lead the page they filter. */}
           <Toolbar>
             <Filter
               className="w-[calc(50%-4px)] sm:w-[150px]"
@@ -1094,7 +1043,6 @@ export function MonitoringAI() {
             {filtered && (
               <Button
                 variant="ghost"
-                size="sm"
                 onClick={() =>
                   setFilters({ ...initialFilters, days: filters.days })
                 }
@@ -1122,13 +1070,67 @@ export function MonitoringAI() {
             </p>
             <Button
               variant="ghost"
-              size="sm"
               aria-pressed={autoRefresh}
               onClick={() => setAutoRefresh((value) => !value)}
             >
               Auto-refresh: {autoRefresh ? "on (60s)" : "off"}
             </Button>
           </Toolbar>
+          {query.isPending && (
+            <SkeletonRows rows={6} label="Loading AI usage history" />
+          )}
+          {query.isError && (
+            <EmptyState
+              variant="error"
+              title={
+                restricted
+                  ? "Administrator access required"
+                  : "Could not load AI usage"
+              }
+              description={
+                restricted
+                  ? "Switch to an administrator role to view usage across users."
+                  : data
+                    ? "The last refresh failed. The dashboard below shows the previous snapshot."
+                    : "Usage history is temporarily unavailable. Retry to load the dashboard."
+              }
+              action={
+                !restricted && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void query.refetch()}
+                  >
+                    Retry
+                  </Button>
+                )
+              }
+            />
+          )}
+          {data && !restricted && (
+            <>
+              {data.total === 0 && (
+                <EmptyState
+                  icon={Activity}
+                  title={
+                    data.partial
+                      ? "No activity in the available records"
+                      : "No AI activity in this selection"
+                  }
+                  description={
+                    filtered
+                      ? "Clear the filters or choose a longer period."
+                      : "Astro chats and AI functions in SQL show here once they run."
+                  }
+                />
+              )}
+              {/* With nothing recorded, the one empty state above stands for the
+                  whole page instead of a row of zero cards and empty panels. */}
+              {(data.total > 0 || data.partial) && (
+                <AIUsageDashboard data={data} setFilter={setFilter} />
+              )}
+            </>
+          )}
         </div>
       )}
     </LakePage>

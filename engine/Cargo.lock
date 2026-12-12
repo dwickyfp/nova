@@ -3282,6 +3282,7 @@ dependencies = [
  "lakespace-spark-connect",
  "lakespace-sql",
  "lakespace-testkit",
+ "lakespace-worker",
  "log",
  "object_store",
  "prost",
@@ -3483,6 +3484,29 @@ dependencies = [
  "serde_json",
  "tokio",
  "tonic",
+]
+
+[[package]]
+name = "lakespace-worker"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "ballista",
+ "ballista-core",
+ "ballista-executor",
+ "ballista-scheduler",
+ "datafusion",
+ "futures",
+ "iceberg",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "lakespace-sql",
+ "lakespace-testkit",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

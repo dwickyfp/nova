@@ -88,7 +88,7 @@ it("counts loads by state and calls a stopped load Failed (frame 52)", async () 
     .toHaveTextContent(/Loading.*30\.8M.*6m 12s/);
   await expect
     .element(view.getByRole("row", { name: /crm_sync/ }))
-    .toHaveTextContent(/18,204.*12s/);
+    .toHaveTextContent(/18,204.*12 s/);
 });
 
 it("offers Retry load and Fix with Astro for the failed load", async () => {

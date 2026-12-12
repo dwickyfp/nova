@@ -120,15 +120,20 @@ fn claims_are_backed_and_tests_name_only_claimed_ids() {
     for e in &reg {
         match e.status.as_str() {
             "pass" | "frontend" => {
-                let backed = if let Some(file) = e
+                // Evidence in another crate of the workspace: `gateway:<file>`
+                // or `../<crate>/tests/it/<file>`.
+                let sibling = e
                     .evidence
                     .strip_prefix(GATEWAY_EVIDENCE)
-                    .or_else(|| e.evidence.strip_prefix("../lakespace-gateway/tests/it/"))
-                {
-                    let text = std::fs::read_to_string(
-                        crate_dir().join("../lakespace-gateway/tests/it").join(file),
-                    )
-                    .unwrap();
+                    .map(|file| format!("../lakespace-gateway/tests/it/{file}"))
+                    .or_else(|| {
+                        e.evidence
+                            .starts_with("../lakespace-")
+                            .then(|| e.evidence.clone())
+                            .filter(|path| path.contains("/tests/it/"))
+                    });
+                let backed = if let Some(path) = sibling {
+                    let text = std::fs::read_to_string(crate_dir().join(&path)).unwrap();
                     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
                         .any(|id| id == e.id)
                 } else {

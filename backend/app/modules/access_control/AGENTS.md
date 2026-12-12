@@ -20,12 +20,32 @@ Paths below are repository-relative; local Python commands run from `backend/`.
   SQL, Semantic Views, ML, Studio, delegation, and caches. Revalidate delegated
   state at established checkpoints. Cache data with the existing security
   partition and any policy scope required by its owner.
+- A change that takes a role away from users (revoking it from a user,
+  revoking or dropping a role in the hierarchy) runs inside
+  `auth/session_roles.role_change` and names the affected users before it
+  commits, so their open sessions advance their context version and drop a
+  revoked active role ([user store](../../../../docs/architecture/native-engine/USER_STORE.md#sessions-and-role-changes)).
+  A `REVOKE ROLE` run in SQL on the gateway cannot reach the session store:
+  `change_role_grant` records the affected users in
+  `lakespace_session_role_fences` in its transaction (metadata 0137) and the
+  outbox worker applies the fence (`auth/session_role_fences.py`). A new
+  store path that takes a role away from users writes that event too; grants
+  need none.
+  New passwords go through `LakeSpaceUserRepository`, which refuses the last
+  three; never write `password_hash` around it.
 - Access Control writes roles and members through the policy store functions.
   Permissions, row filters and masks are `GRANT`/`REVOKE` and row access or
   masking policy statements sent in the caller's own gateway session, so the
   gateway authorizes every change. Reads use `policy_store_roles()` for an
   administrator and `policy_store_session_roles()` for anyone else; an
   unreadable store fails closed.
+- ML models are not engine objects, so the gateway grants nothing with a
+  model grant. Every ML path that lists, reads, scores, changes or deletes
+  a model asks `model_access` (ownership by the trainer, else `USAGE` from
+  `policy_store_session_model_grants()`, metadata 0135); do not add a model
+  check elsewhere or bypass it with a direct registry read. An unreadable
+  store refuses (503) and refusals are audited
+  ([policy store](../../../../docs/architecture/native-engine/POLICY_STORE.md#model-grants-in-the-ml-api-0135)).
 - Never substitute root/system, agent-owner, or more privileged service
   credentials for the caller. Existing scheduled service work must use its
   explicitly authorized principal/role and revalidation contract. Control-plane,

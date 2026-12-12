@@ -315,10 +315,20 @@ What `up` does:
 - Images: loads the four images for the machine's architecture from the
   newest successful [Release images](../../.github/workflows/images.yml) run
   on `main` (the workflow runs there and on demand), or from
-  `LAKESPACE_IMAGES_RUN=<run id>`, tagged with that run's commit. `up --build` builds them locally instead; the gateway is
+  `LAKESPACE_IMAGES_RUN=<run id>`, tagged with that run's commit, or from a
+  release, `LAKESPACE_VERSION=vX.Y.Z` (see [RELEASING.md](../../RELEASING.md)),
+  whose four images are pulled by their version tag. Each
+  image is pulled from the GitHub Container Registry
+  (`ghcr.io/<owner>/lakespace-<image>:<commit>`; public packages, like the
+  repository, built without credentials), which downloads only the layers
+  the machine does not have yet. When the pull fails, or for a run from
+  before the registry push, the run's artifact (the whole image) is
+  downloaded instead. `up --build` builds them locally instead; the gateway is
   a release Rust build that needs several GiB of build cache, pruned after
   each image. It stops when free disk would drop under 10 GiB
-  (`LAKESPACE_LOCAL_MIN_FREE_GIB`).
+  (`LAKESPACE_LOCAL_MIN_FREE_GIB`). When Docker has under 12 GiB of
+  memory the gateway compiles one crate at a time, since two of the largest
+  at once run out of memory (`LAKESPACE_LOCAL_CARGO_JOBS` overrides).
 - Image commit: every image carries the commit it was built from
   (`org.opencontainers.image.revision`). The script refuses images from
   another commit when a build input listed in `images.yml` changed between

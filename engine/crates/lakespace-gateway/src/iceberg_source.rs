@@ -1022,8 +1022,9 @@ impl IcebergTable {
 
 /// The served Iceberg databases: those configured, and the internal
 /// databases made while the process runs ([`crate::internal_databases`]).
-/// A database stays served until the process ends, so a lookup hands out a
-/// reference that outlives the lock.
+/// A source lives until the process ends, so a lookup hands out a reference
+/// that outlives the lock; only a dropped internal database stops being
+/// served ([`Sources::remove`]), and its source stays allocated.
 #[derive(Clone, Default)]
 pub struct Sources(Arc<std::sync::RwLock<BTreeMap<String, &'static Arc<IcebergSource>>>>);
 
@@ -1053,6 +1054,15 @@ impl Sources {
         }
         served.insert(name, Box::leak(Box::new(source)));
         true
+    }
+
+    /// Stops serving `name` (a dropped internal database): a new statement
+    /// no longer finds it, and a database made later under the name is
+    /// served from a source of its own. A statement that holds the source
+    /// already keeps it. `false` when `name` was not served.
+    pub fn remove(&self, name: &str) -> bool {
+        let mut served = self.0.write().unwrap_or_else(|e| e.into_inner());
+        served.remove(name).is_some()
     }
 
     pub fn get(&self, name: &str) -> Option<&'static Arc<IcebergSource>> {
@@ -1824,6 +1834,41 @@ fn literal(
         }
     };
     Ok(literal)
+}
+
+/// A column's Iceberg write default as a value of its Arrow type `to`, the
+/// inverse of [`literal`]; `None` for a default it cannot give as a value.
+fn default_value(
+    value: &iceberg::spec::Literal,
+    to: &arrow::datatypes::DataType,
+) -> Option<datafusion::common::ScalarValue> {
+    use arrow::datatypes::DataType as T;
+    use datafusion::common::ScalarValue as V;
+    use iceberg::spec::PrimitiveLiteral as P;
+    let value = match (value.as_primitive_literal()?, to) {
+        (P::Boolean(b), _) => V::Boolean(Some(b)),
+        (P::Int(n), T::Date32) => V::Date32(Some(n)),
+        (P::Int(n), _) => V::Int32(Some(n)),
+        (P::Long(n), T::Time64(arrow::datatypes::TimeUnit::Microsecond)) => {
+            V::Time64Microsecond(Some(n))
+        }
+        (P::Long(n), T::Timestamp(arrow::datatypes::TimeUnit::Microsecond, zone)) => {
+            V::TimestampMicrosecond(Some(n), zone.clone())
+        }
+        (P::Long(n), T::Timestamp(arrow::datatypes::TimeUnit::Nanosecond, zone)) => {
+            V::TimestampNanosecond(Some(n), zone.clone())
+        }
+        (P::Long(n), _) => V::Int64(Some(n)),
+        (P::Float(n), _) => V::Float32(Some(n.0)),
+        (P::Double(n), _) => V::Float64(Some(n.0)),
+        (P::Int128(n), T::Decimal128(p, s)) => V::Decimal128(Some(n), *p, *s),
+        (P::String(t), _) => V::Utf8(Some(t)),
+        (P::Binary(b), _) => V::Binary(Some(b)),
+        _ => return None,
+    };
+    // The value must take the column's type exactly (for example a SMALLINT
+    // stored as an Iceberg int).
+    value.cast_to(to).ok()
 }
 
 /// A new table `definition` named `name` in `ident`'s namespace, at a
@@ -2925,6 +2970,40 @@ impl TableDdl for IcebergDdl {
         Err(unavailable("drop the schema"))
     }
 
+    async fn database_contents(&self, database: &str) -> LakeSpaceResult<Vec<String>> {
+        let writer = self.database_writer(database)?;
+        // Every live record but the schemas', of every kind.
+        let mut held: std::collections::BTreeSet<String> = writer
+            .objects
+            .list(database, None)
+            .await?
+            .into_iter()
+            .filter(|o| o.kind != Kind::Schema)
+            .map(|o| o.name.to_string())
+            .collect();
+        // And the tables the catalog holds without a record.
+        let namespaces = writer
+            .catalog
+            .list_namespaces(None)
+            .await
+            .map_err(|_| unavailable("list the database's schemas"))?;
+        for ns in namespaces {
+            let tables = match writer.catalog.list_tables(&ns).await {
+                Ok(t) => t,
+                Err(e) if e.kind() == ErrorKind::NamespaceNotFound => continue,
+                Err(_) => return Err(unavailable("list the schema's tables")),
+            };
+            for ident in tables {
+                held.insert(format!(
+                    "{database}.{}.{}",
+                    ident.namespace().join("."),
+                    ident.name()
+                ));
+            }
+        }
+        Ok(held.into_iter().collect())
+    }
+
     async fn objects(&self, database: &str) -> LakeSpaceResult<Vec<ObjectInfo>> {
         let Some(writer) = self.sources.get(database).and_then(|s| s.writer.as_ref()) else {
             return Ok(vec![]);
@@ -3751,6 +3830,10 @@ impl IcebergDdl {
                     data_type: a.data_type().clone(),
                     nullable: !f.required,
                     has_default: f.write_default.is_some(),
+                    write_default: f
+                        .write_default
+                        .as_ref()
+                        .and_then(|d| default_value(d, a.data_type())),
                     extension: a
                         .metadata()
                         .iter()
@@ -4144,7 +4227,7 @@ impl TableWrite for IcebergDdl {
         &self,
         table: &TableReference,
         overwrite: bool,
-        mut rows: SendableRecordBatchStream,
+        rows: SendableRecordBatchStream,
         consumes: &[ConsumedStream],
     ) -> LakeSpaceResult<u64> {
         let bound_uuid = self.bind_write_lineage(table, None, "insert").await?;
@@ -4158,24 +4241,44 @@ impl TableWrite for IcebergDdl {
                     "INSERT OVERWRITE that reads a stream is not served yet",
                 ));
             }
-            // The overwrite replaces every live file in one commit; its new
-            // rows are written together.
-            let mut batches = vec![];
-            let mut count = 0u64;
-            while let Some(b) = rows.next().await {
-                let b = b.map_err(engine_error)?;
-                count += b.num_rows() as u64;
-                batches.push(b);
-            }
-            let report = lakespace_iceberg_write::actions::insert_overwrite_bound(
+            // The overwrite replaces every live file in one commit. Its new
+            // rows stream into rolling data files as they arrive; the commit
+            // follows the end of the input. A failed input aborts the
+            // transaction and is reported as itself.
+            use std::sync::atomic::{AtomicU64, Ordering};
+            let count = Arc::new(AtomicU64::new(0));
+            let input_failure: Arc<std::sync::Mutex<Option<DataFusionError>>> = Arc::default();
+            let batches = {
+                let (count, input_failure) = (count.clone(), input_failure.clone());
+                rows.map(move |b| match b {
+                    Ok(b) => {
+                        count.fetch_add(b.num_rows() as u64, Ordering::Relaxed);
+                        Ok(b)
+                    }
+                    Err(e) => {
+                        if let Ok(mut slot) = input_failure.lock() {
+                            slot.get_or_insert(e);
+                        }
+                        Err(iceberg::Error::new(
+                            iceberg::ErrorKind::Unexpected,
+                            "the INSERT OVERWRITE input failed",
+                        ))
+                    }
+                })
+            };
+            let report = lakespace_iceberg_write::actions::insert_overwrite_stream(
                 c,
                 &name,
                 batches,
                 Some(&bound_uuid),
             )
-            .await
-            .map_err(|e| write_failed(&e))?;
-            return committed(table, report).map(|()| count);
+            .await;
+            let input_failed = input_failure.lock().ok().and_then(|mut s| s.take());
+            if let (Err(_), Some(e)) = (&report, input_failed) {
+                return Err(engine_error(e));
+            }
+            let report = report.map_err(|e| write_failed(&e))?;
+            return committed(table, report).map(|()| count.load(Ordering::Relaxed));
         }
         // The stream ranges the rows come from, claimed before any row is
         // written (`consume`).

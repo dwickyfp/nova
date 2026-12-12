@@ -44,18 +44,19 @@ first applicable clause, and reserves `NOT MATCHED BY SOURCE` for Phase 2.
 [GoogleSQL MERGE](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/dml-syntax#merge_statement),
 [LakeSpace DML and transaction rules](grammar/dml.md)
 
-At this revision the parser admits ordinary `MERGE` and holds `ALL BY NAME`.
+At this revision the parser admits ordinary `MERGE` and `ALL BY NAME`.
 Session `MERGE` binds an equality `ON`, ordered `WHEN MATCHED [AND <condition>]`
 clauses (update or delete) and one `WHEN NOT MATCHED [AND <condition>] THEN INSERT`.
 Each matched row takes the first clause whose condition holds; a NULL condition
 does not hold, and a row no clause takes is left as it is. A matched clause after
 one without a condition is a syntax error, and a not-matched condition may read
 only the source. The writer applies every clause in one Iceberg commit, CoW or MoR.
-NSQL-DML-008 and NSQL-DML-009 pass through the gateway. Conditional clauses inside
-an explicit transaction, several `WHEN NOT MATCHED` clauses, `DO NOTHING` and
-NSQL-DML-010 (`ALL BY NAME`) remain pending.
+NSQL-DML-008, NSQL-DML-009 and NSQL-DML-010 (`ALL BY NAME`) pass through the
+gateway, and NSQL-DML-014 checks v3 row lineage after each MERGE action in the
+write gate. Conditional clauses inside an explicit transaction, several
+`WHEN NOT MATCHED` clauses and `DO NOTHING` remain pending.
 [Parser](../../../engine/crates/lakespace-sql/src/parser/statements.rs), [session DML](../../../engine/crates/lakespace-sql/src/plan/dml.rs),
-[gateway write hook](../../../engine/crates/lakespace-gateway/src/iceberg_source.rs), [writer](../../../engine/crates/lakespace-iceberg-write/src/merge.rs), [writer tests](../../../engine/crates/lakespace-iceberg-write/tests/it/merge.rs)
+[gateway write hook](../../../engine/crates/lakespace-gateway/src/iceberg_source.rs), [writer](../../../engine/crates/lakespace-iceberg-write/src/merge.rs), [writer tests](../../../engine/crates/lakespace-iceberg-write/tests/it/merge.rs), [lineage gate](../../../engine/crates/lakespace-iceberg-write/tests/it/write_gate.rs)
 
 Use two tables with integer columns `(k,v)` for this gateway acceptance query (NSQL-DML-008).
 
@@ -67,7 +68,7 @@ WHEN NOT MATCHED THEN INSERT (k,v) VALUES (s.k,s.v);
 ```
 
 - Start with target (1,10),(2,20),(NULL,5) and source (1,11),(2,0),(3,30),(NULL,6). Expect (1,11),(3,30),(NULL,5),(NULL,6) in one committed snapshot. A second visible source row with k=1 must instead give SQLSTATE 21000 and preserve all original rows and the snapshot. Apply the same rule to a delete-only match.
-- For NSQL-DML-010, give the target one additional column `unit` with write default 5. With source columns ordered `(v,k)`, `WHEN MATCHED THEN UPDATE ALL BY NAME` must preserve the existing unit. `WHEN NOT MATCHED THEN INSERT ALL BY NAME` must put 5 in unit. Reject a source column without a target before either action writes.
+- For NSQL-DML-010, give the target one additional column `unit` with write default 5. With source columns ordered `(v,k)`, `WHEN MATCHED THEN UPDATE ALL BY NAME` must preserve the existing unit. `WHEN NOT MATCHED THEN INSERT ALL BY NAME` must put 5 in unit. Reject a source column without a target before either action writes. The parser carries the forms as the upstream wildcard actions and refuses a written `UPDATE SET *` or `INSERT *` with the LakeSpace spelling as its hint; the session binds source columns to target columns by name with the explicit form's privilege and type checks. [Gateway test](../../../engine/crates/lakespace-gateway/tests/it/binary.rs), [session tests](../../../engine/crates/lakespace-sql/tests/it/dml/merge_by_name.rs)
 - Check every requested action privilege even for an empty source. A caller denied UPDATE gets `LAKESPACE_PERMISSION_DENIED` before dispatch. Source filters and masks apply before computing matches. Lane C must define target write visibility and authorize it before filtered or masked target mutations are admitted. The current privilege hook has INSERT and DELETE. [Policy hook](../../../engine/crates/lakespace-sql/src/plan/policy.rs)
 - For two insert-only merges of (7,70) bound to the same empty target, gate the original match snapshot. After the first commit, expect a serialization conflict (40001) for the stale writer, or zero inserts on a newly authorized transaction against the changed snapshot. Exactly one (7,70) survives. The writer tests cover a concurrent update of a matched row and two writers inserting the same absent key. [Matched-row conflicts](../../../engine/crates/lakespace-iceberg-write/tests/it/conflicts.rs), [absent-key race](../../../engine/crates/lakespace-iceberg-write/tests/it/merge/recovery.rs)
 - The storage recovery tests interrupt a MERGE before dispatch and after the catalog accepts it. A second writer advances the table. Recovery checks the original intent and its transaction marker in snapshot history before deciding whether the match set is stale. Expect one effective commit, or `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` (08007) until resolution by query ID. Within an explicit one-target transaction, a statement error aborts it, DDL cannot implicitly commit it, and rollback leaves the pre-transaction rows. Session DML currently serves autocommit only. [Coordinator](../../../engine/crates/lakespace-iceberg-write/src/txn.rs), [commit gate](../../../engine/crates/lakespace-iceberg-write/tests/it/commit_gate.rs)

@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleX, Ellipsis, MessageSquare, Play, Plus } from 'lucide-react'
@@ -60,7 +61,7 @@ function passRate(run?: QualityRun) {
 }
 
 function seconds(ms?: number | null) {
-  return ms === null || ms === undefined ? '—' : `${(ms / 1000).toFixed(1)} s`
+  return formatDuration(ms)
 }
 
 function lastRunLabel(iso?: string) {

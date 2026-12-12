@@ -37,7 +37,7 @@ export function ScenarioFields({
               {required ? " *" : ""}
             </Label>
             {field.type === "boolean" ? (
-              <div className="flex min-h-11 items-center">
+              <div className="flex max-sm:min-h-11 items-center">
                 <Checkbox
                   id={id}
                   checked={values[key] === true}
@@ -57,7 +57,7 @@ export function ScenarioFields({
               >
                 <SelectTrigger
                   id={id}
-                  className="min-h-11 w-full"
+                  className="max-sm:min-h-11 w-full"
                   aria-describedby={
                     field.description ? `${id}-description` : undefined
                   }
@@ -75,7 +75,7 @@ export function ScenarioFields({
             ) : (
               <Input
                 id={id}
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 type={numeric ? "number" : "text"}
                 step={field.type === "integer" ? 1 : "any"}
                 min={field.minimum ?? field.exclusiveMinimum}

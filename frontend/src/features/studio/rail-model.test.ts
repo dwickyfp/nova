@@ -14,7 +14,7 @@ it("tells live, failed and stopped rows apart", () => {
 });
 
 it("formats spans for the rail", () => {
-  expect(formatSpan(4730)).toBe("4.7s");
+  expect(formatSpan(4730)).toBe("4.7 s");
   expect(formatSpan(65_000)).toBe("1m 05s");
   expect(recordedSpan("2026-09-25T00:00:01", "2026-09-25T00:00:07")).toBe(6000);
   expect(recordedSpan("2026-09-25T00:00:07", "2026-09-25T00:00:01")).toBeUndefined();

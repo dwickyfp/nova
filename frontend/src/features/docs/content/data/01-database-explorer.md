@@ -52,8 +52,9 @@ Under the name, the header of every catalog, database and object shows
 was later given to with `GRANT OWNERSHIP`. Click the role to open it under
 **Roles**, for example to see who to ask for access. A Semantic View shows the
 person who owns it. A dash means LakeSpace has no owner recorded, such as for
-a catalog read from a connected database or the deployment's own `lake`
-catalog.
+a catalog read from a connected database. A LakeSpace catalog shows the owner
+`SHOW DATABASES` gives it; one with no owner, such as the deployment's own
+`lake` catalog, shows no **Owner** at all.
 
 Right-click a table, view or materialized view in the tree for a menu:
 
@@ -103,9 +104,13 @@ table has these tabs:
   **Top roles reading this table** and **Top people and agents**, with
   **Classification** (sensitive columns, when a column was last classified,
   tags and masks), **Lineage**, **Storage and writes** (rows, with the change
-  over 30 days for tables that keep load history, and rows written per day)
-  and **Changes** (tags, descriptions and owners edited). Security and user
-  administrators see everyone's queries; other roles see their own. **View all**
+  over 30 days for tables that keep load history, and rows written per day;
+  when no row count or size is reported for the table it says **Row count and
+  size are not reported yet**) and **Changes** (tags, descriptions and owners
+  edited). **Top queries** lists only queries that ran and named this table
+  itself, not another object whose name contains it (such as
+  `orders_archive`). Security and user administrators see everyone's queries;
+  other roles see their own. **View all**
   under **Top queries** opens **Query history** filtered to this table. Bars
   for service users, such as an ETL role, are teal; people are blue.
 - **Columns**: every column with its type, whether it may be empty, its
@@ -193,9 +198,14 @@ in the **...** menu.
 
 Clicking a database opens its **Overview**: one card per object type with its
 count (click a card to open that group in the tree), then **Insights** over
-the last 30 days: **Largest tables**, **Most queried**, **Health** (pipe and
+the last 30 days: **Largest tables** (or **Table sizes are not reported
+yet** when no size is reported), **Most queried**, **Health** (pipe and
 stream states, problems first) and **Recent changes** (objects
-created, changed or dropped). The header shows the owner, the number of
+created, changed or dropped). **Most queried** counts the queries that ran and
+named a table or view, by its full name or, run in this database, by a shorter
+one; the catalog's **Most queried tables** counts the same way, so both show the
+same numbers. The **Objects** tab shows **Rows** and **Size** only when they
+are reported. The header shows the owner, the number of
 objects, total size and the last write; **Create** opens a `CREATE TABLE` or
 `CREATE VIEW` statement in a SQL editor. The
 **Objects** tab lists its tables and other objects. **Access** lists the
@@ -288,7 +298,8 @@ files, size and latest snapshot.
 ## Catalogs
 
 Click a catalog to see its source, its schemas, and when its metadata was
-last synced. A catalog added from a connection also names how that connection
+last synced. A LakeSpace catalog is read as it is, so it shows a sync only
+after one has run. A catalog added from a connection also names how that connection
 signs in, such as `Snowflake · access token`; the credential itself is never
 shown. Another source's catalog opens on **Overview**: each schema with
 its tables, views, materialized views and size as of the last sync, and a
@@ -297,8 +308,8 @@ added. Under it, the card lists the tables recent syncs added or changed, such
 as `ANALYTICS.FCT_REFUNDS added` or `ANALYTICS.DIM_ACCOUNT · 1 column added`,
 with the date; it names only tables your role can see. **Most queried tables**
 ranks the catalog's tables by how many of your queries in the last 30 days
-named them as `catalog.schema.table` (an administrator's count includes
-everyone's queries). **View in Queries** opens your query history.
+ran and named them, as `catalog.schema.table` or, run in that catalog, by a
+shorter name (an administrator's count includes everyone's queries). **View in Queries** opens your query history.
 **Access** lists the roles that Data Access rules let use the catalog, with
 their privileges and whether the rule covers the whole catalog, some schemas
 or some tables. It is read only. A security administrator sees every role;
@@ -315,7 +326,7 @@ editor.
   database to the catalog. A LakeSpace (internal) catalog lists **Databases**
   where another source's catalog lists **Schemas**; a new, empty database is
   listed to the role that created it.
-- **Refresh metadata** re-reads the list of databases, tables, and columns
+- **Refresh metadata** (in the catalog's **...** menu) re-reads the list of databases, tables, and columns
   of a catalog added from a connection, from its source. LakeSpace's own
   databases are read as you browse and need no refresh. It is shown to security administrators, to the role that
   owns the catalog, and to a role that a Data Access rule on the whole catalog

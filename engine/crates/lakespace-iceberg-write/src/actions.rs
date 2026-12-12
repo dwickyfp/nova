@@ -216,6 +216,21 @@ pub async fn insert_overwrite_bound(
     batches: Vec<RecordBatch>,
     uuid: Option<&str>,
 ) -> Result<CommitReport> {
+    insert_overwrite_stream(c, table, stream::iter(batches.into_iter().map(Ok)), uuid).await
+}
+
+/// Replaces every live file of the table with the rows of `batches`. The rows
+/// are written to rolling data files as they arrive, so the input is never
+/// held whole; one commit publishes them and removes the live files of the
+/// transaction's base once the stream has ended. An error in the stream, or
+/// a table replaced since the gateway bound it (`uuid`), aborts the
+/// transaction: no snapshot, and the staged files are never referenced.
+pub async fn insert_overwrite_stream(
+    c: &Coordinator,
+    table: &str,
+    batches: impl Stream<Item = Result<RecordBatch>> + Send,
+    uuid: Option<&str>,
+) -> Result<CommitReport> {
     let (mut txn, data, deletes) = begin(
         c,
         table,
@@ -235,7 +250,7 @@ pub async fn insert_overwrite_bound(
         c,
         &mut txn,
         Some(LiveFiles { data, deletes }),
-        stream::iter(batches.into_iter().map(Ok)),
+        batches,
         None,
     )
     .await

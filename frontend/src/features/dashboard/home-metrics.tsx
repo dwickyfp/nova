@@ -88,8 +88,9 @@ const METRICS: MetricDef[] = [
   },
 ];
 
-function footerFor(def: MetricDef, period: Period, compare: Compare): string {
-  if (def.id === "queries") {
+function footerFor(def: MetricDef, period: Period, compare: Compare, compared: boolean): string {
+  // "vs yesterday" names a comparison; without a change shown it compares nothing.
+  if (def.id === "queries" && compared) {
     if (period !== "today") return `vs the ${period === "7d" ? "7" : "30"} days before`;
     return compare === "last_week" ? "vs same day last week" : "vs yesterday";
   }
@@ -124,17 +125,20 @@ export function HomeMetrics({
   return (
     <section
       aria-label="Your figures"
-      // Phone (P1) two compact cards a row, tablet (T1) four; desktop (01) full cards.
+      // Phone (P1) two compact cards a row; tablet (T1), Expanded (S2 rail) and
+      // desktop (01) one row of four.
       className={cn(
         "grid grid-cols-2 gap-2 sm:gap-3",
-        shown.length >= 4 ? "md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3",
+        shown.length >= 4 ? "md:grid-cols-4" : "md:grid-cols-3",
       )}
     >
       {shown.map((def) => {
         const figure = summary.data?.[def.id];
         const value = figure?.value === null || figure === undefined ? undefined : formatCount(figure.value);
         const trend = figure ? trendOf(figure, def) : undefined;
-        const footer = footerFor(def, period, compare);
+        // A loaded figure with no value is one the engine does not record ("—"), not a zero.
+        const footer =
+          summary.data && value === undefined ? "Not recorded" : footerFor(def, period, compare, trend !== undefined);
         const snapshot: FigureSnapshot | undefined =
           value === undefined
             ? undefined
@@ -189,8 +193,9 @@ function trendOf(figure: Figure, def: MetricDef): Trend | undefined {
  * same change by meaning instead ("2 fewer" in green), so `good` keeps the
  * metric's polarity for that layout.
  */
-function trendFrom(change: number, label: string, polarity: Polarity, count = false): Trend {
-  if (label === "0" || label === "0%") return { label, direction: "flat", tone: "neutral", good: true, words: "no change" };
+function trendFrom(change: number, label: string, polarity: Polarity, count = false): Trend | undefined {
+  // No change gets no chip: a grey "−0" reads as noise, and the figure already says it.
+  if (change === 0 || /^[−+-]?0(\.0+)?%?$/.test(label)) return undefined;
   const up = change > 0;
   const words = count ? `${formatCount(Math.abs(change))} ${up ? "more" : "fewer"}` : label;
   return { label, direction: up ? "up" : "down", tone: up ? "success" : "danger", good: polarity === "good" ? up : !up, words };

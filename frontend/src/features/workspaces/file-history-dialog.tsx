@@ -132,7 +132,7 @@ export function FileHistoryDialog({
         className='flex h-[88vh] w-[95vw] max-w-[95vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[95vw]'
       >
         <DialogHeader className='border-b px-4 py-3 text-start'>
-          <DialogTitle className='flex items-center gap-2 text-base'>
+          <DialogTitle className='flex items-center gap-2'>
             <Clock aria-hidden='true' className='size-4 text-muted-foreground' />
             Version history
           </DialogTitle>

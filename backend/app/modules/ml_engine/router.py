@@ -4,7 +4,7 @@ Endpoints under /api/v1/ml:
   POST   /train                    → train a new model
   POST   /predict                  → single prediction
   POST   /predict/batch            → batch prediction via SQL
-  GET    /models                   → list all models
+  GET    /models                   → list the models the caller may see
   GET    /models/{model_id}        → model detail with versions
   DELETE /models/{model_id}        → delete model
   GET    /aliases                  → list model aliases
@@ -17,6 +17,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.common.metadata_actors import owner_actor
 from app.core.deps import get_current_user
 from app.core.security import session_password
+from app.modules.access_control import model_access
+from app.modules.access_control.model_access import ModelAccessDenied, ModelAccessUnavailable
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.ml_engine.schemas import (
     BatchPredictRequest,
@@ -70,6 +72,30 @@ def _actor(user: dict) -> SecurityContext:
         )
     except SecurityContextError:
         raise HTTPException(status_code=403, detail="An active role is required") from None
+
+
+#: Refusals of the model access check (``model_access``), answered before any
+#: generic handler: 404 for a model the caller may not see, 403 for one it may
+#: see but not use or change, 503 when the policy store could not be read.
+ModelAccessRefusal = (ModelAccessDenied, ModelAccessUnavailable)
+
+
+def _access_refusal(exc: ModelAccessDenied | ModelAccessUnavailable) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+async def _require_model(user: dict, model_id: str, need: model_access.Need) -> None:
+    """Refuse unless the caller may ``need`` the model (``model_access``)."""
+    actor = _actor(user)
+    try:
+        row = await ml_engine_service.repository.model_row(
+            model_id, tenant=user.get("tenant", "default"), actor=actor
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail=model_access.NOT_FOUND)
+        await model_access.require(need, actor, row)
+    except ModelAccessRefusal as exc:
+        raise _access_refusal(exc) from None
 
 
 def _caller_credentials(user: dict) -> str:
@@ -156,6 +182,8 @@ async def predict(
             **_tenant_options(user),
         )
         return result
+    except ModelAccessRefusal as e:
+        raise _access_refusal(e) from None
     except ValueError as e:
         raise HTTPException(status_code=404, detail=redact_for_output(str(e))) from e
     except Exception as e:
@@ -177,6 +205,8 @@ async def predict_version(req: VersionPredictRequest, user: dict = require_user)
             database_name=req.database_name,
             **_tenant_options(user),
         )
+    except ModelAccessRefusal as exc:
+        raise _access_refusal(exc) from None
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=redact_for_output(str(exc))) from exc
 
@@ -204,6 +234,8 @@ async def batch_predict(
             **_tenant_options(user),
         )
         return result
+    except ModelAccessRefusal as e:
+        raise _access_refusal(e) from None
     except ValueError as e:
         raise HTTPException(status_code=404, detail=redact_for_output(str(e))) from e
     except Exception as e:
@@ -226,6 +258,8 @@ async def forecast(req: ForecastRequest, user: dict = require_user):
             series=req.series,
             **_tenant_options(user),
         )
+    except ModelAccessRefusal as exc:
+        raise _access_refusal(exc) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=redact_for_output(str(exc))) from exc
 
@@ -247,6 +281,9 @@ async def materialize_prediction(req: BatchPredictRequest, user: dict = require_
         result = await ml_engine_service.materialize_prediction(
             req.model_alias, req.prediction_sql, security
         )
+    except ModelAccessRefusal as exc:
+        # The access check audited the refusal.
+        raise _access_refusal(exc) from None
     except Exception as exc:
         await write_audit_log(
             event_type="ml",
@@ -311,6 +348,8 @@ async def forecast_version(req: VersionForecastRequest, user: dict = require_use
             series=req.series,
             **_tenant_options(user),
         )
+    except ModelAccessRefusal as exc:
+        raise _access_refusal(exc) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=redact_for_output(str(exc))) from exc
 
@@ -323,13 +362,18 @@ async def list_models(
     database_name: str | None = None,
     user: dict = require_user,
 ):
-    """List all trained models."""
-    models = await ml_engine_service.list_models(
-        owner_name=user["username"],
-        database_name=database_name,
-        actor=_actor(user),
-        **_tenant_options(user),
-    )
+    """The models the caller may see: their own, those shared with their
+    active role (``USAGE`` in the policy store) and, for ``ACCOUNTADMIN``,
+    every model. Each carries ``access`` (``owner``, ``usage`` or
+    ``administrator``)."""
+    try:
+        models = await ml_engine_service.list_visible_models(
+            actor=_actor(user),
+            database_name=database_name,
+            **_tenant_options(user),
+        )
+    except ModelAccessUnavailable as exc:
+        raise _access_refusal(exc) from None
     if models:
         usage = await ml_engine_service.repository.prediction_usage(
             [model["model_id"] for model in models], _actor(user)
@@ -350,6 +394,7 @@ async def list_models(
 async def update_model_description(
     model_id: str, req: ModelDescriptionUpdate, user: dict = require_user,
 ):
+    await _require_model(user, model_id, "manage")
     updated = await ml_engine_service.repository.update_description(
         _actor(user), model_id, user.get("tenant", "default"),
         req.description, req.expected_revision,
@@ -364,14 +409,17 @@ async def get_model(
     database_name: str | None = None,
     user: dict = require_user,
 ):
-    """Get model detail with all versions."""
-    result = await ml_engine_service.get_model(
-        model_id,
-        owner_name=user["username"],
-        database_name=database_name,
-        actor=_actor(user),
-        **_tenant_options(user),
-    )
+    """Model detail with all versions, for a model the caller may see."""
+    try:
+        result = await ml_engine_service.get_model(
+            model_id,
+            owner_name=user["username"],
+            database_name=database_name,
+            actor=_actor(user),
+            **_tenant_options(user),
+        )
+    except ModelAccessRefusal as exc:
+        raise _access_refusal(exc) from None
     if not result:
         raise HTTPException(status_code=404, detail="Model not found")
     return result
@@ -381,6 +429,7 @@ async def get_model(
 async def model_lineage(model_id: str, version: int, user: dict = require_user):
     from app.modules.intelligence.feature_store import feature_store
 
+    await _require_model(user, model_id, "see")
     return await feature_store.model_lineage(model_id, version, user)
 
 
@@ -398,6 +447,8 @@ async def delete_model(
             database_name=database_name,
             **_tenant_options(user),
         )
+    except ModelAccessRefusal as exc:
+        raise _access_refusal(exc) from None
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=redact_for_output(str(exc))) from exc
     except OSError:
@@ -439,6 +490,8 @@ async def create_alias(
             database_name=req.database_name,
             **_tenant_options(user),
         )
+    except ModelAccessRefusal as e:
+        raise _access_refusal(e) from None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=redact_for_output(str(e))) from e
 

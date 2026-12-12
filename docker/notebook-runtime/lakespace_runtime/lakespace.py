@@ -4,13 +4,14 @@
 DuckDB 2.0 connection (the same one SQL cells and ``duckdb.sql`` use) with
 every catalog your role sees attached under its LakeSpace name: ``lakespace`` for
 LakeSpace's own tables, then ``pg_shop``, ``sf_sales`` and so on. From there
-everything is ordinary DuckDB: ``con.sql("SELECT * FROM lakespace.sales.orders")``,
-``INSERT``/``UPDATE``/``DELETE`` on ``lakespace.*`` tables, and DuckDB's
-``mysql_query('lakespace', ...)`` / ``mysql_execute('lakespace', ...)`` for LakeSpace
-SQL. Notebooks saved before the rename can still read LakeSpace's tables under
-their earlier name, which is attached read-only.
-Reads and writes run as you, under your active role: Ranger decides what you
-may see and change, and every write is audited.
+everything is ordinary DuckDB, with DuckDB's ``mysql_query('lakespace', ...)`` /
+``mysql_execute('lakespace', ...)`` for LakeSpace SQL on LakeSpace's
+``database.schema.table`` names. Notebooks saved before the rename can still
+read LakeSpace's tables under their earlier name, which is attached read-only.
+Reads and writes run as you, under your active role: LakeSpace's access rules
+decide what you may see and change, and every write is audited. When the
+runtime could not attach LakeSpace, a query that names its tables raises
+:class:`LakeSpaceError` saying so, rather than DuckDB's catalog error.
 
 For notebooks written before this, the connection still accepts the older
 calls ``write``, ``merge_into``, ``put``, ``lakespace`` (formerly named
@@ -32,7 +33,7 @@ from typing import Any
 
 import duckdb
 
-from .kernel import LAKESPACE_ALIAS
+from .kernel import LAKESPACE_ALIAS, LAKESPACE_UNAVAILABLE, names_missing_lakespace
 from .legacy_notebooks import LEGACY_ALIAS, add_legacy_method
 
 RPC_DIR = "/tmp/lakespace/rpc"
@@ -61,6 +62,26 @@ class LakeSpaceConnection:
         names = [item["alias"] for item in self._state.catalogs if item.get("attached")]
         return f"<lakespace connection: {', '.join(names) or 'no LakeSpace catalogs'}>"
 
+    # ── DuckDB calls that may name LakeSpace's tables ─────────────────
+
+    def _checked(self, method: str, query: Any, *args: Any, **kwargs: Any) -> Any:
+        """Run DuckDB's ``method``; LakeSpace's tables missing says so plainly."""
+        try:
+            return getattr(self._con, method)(query, *args, **kwargs)
+        except duckdb.Error as exc:
+            if isinstance(query, str) and names_missing_lakespace(query, exc):
+                raise LakeSpaceError(LAKESPACE_UNAVAILABLE) from None
+            raise
+
+    def sql(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        return self._checked("sql", query, *args, **kwargs)
+
+    def query(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        return self._checked("query", query, *args, **kwargs)
+
+    def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        return self._checked("execute", query, *args, **kwargs)
+
     @property
     def duckdb(self) -> duckdb.DuckDBPyConnection:
         """The underlying DuckDB connection."""
@@ -75,7 +96,7 @@ class LakeSpaceConnection:
     def lakespace(self, sql: str) -> duckdb.DuckDBPyRelation:
         """Run LakeSpace SQL in LakeSpace (full pushdown) and return the result as a relation."""
         if not self._state.lakespace_attached:
-            raise LakeSpaceError(self._state.lakespace_error or "LakeSpace data is not available here")
+            raise LakeSpaceError(LAKESPACE_UNAVAILABLE)
         return self._con.sql("SELECT * FROM mysql_query('lakespace', ?)", params=[sql])
 
     # ── Writing ──────────────────────────────────────────────────────

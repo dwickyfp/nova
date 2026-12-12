@@ -24,15 +24,22 @@
 # administrator's password).
 # Nothing is ever printed from secrets/.
 #
-# Images come from a run of the Release images workflow (.github/workflows/
+# Images come from a release, LAKESPACE_VERSION=vX.Y.Z (see RELEASING.md: the
+# four images of that version are pulled from ghcr.io), or from a run of the
+# Release images workflow (.github/workflows/
 # images.yml) for this machine's architecture: LAKESPACE_IMAGES_RUN=<run id>,
-# or the newest successful run on main (LAKESPACE_IMAGES_BRANCH). --build builds them
+# or the newest successful run on main (LAKESPACE_IMAGES_BRANCH). Each is
+# pulled from ghcr.io/<owner>/lakespace-<image>:<commit> (public; only
+# changed layers download), else loaded from
+# the run's artifact. --build builds them
 # locally with BuildKit instead (the gateway is a release Rust build: slow,
 # and its build cache needs several GiB; it is pruned after each build).
 #
 # Settings (environment): LAKESPACE_LOCAL_HOST (lakespace.localhost),
 # LAKESPACE_LOCAL_HTTPS_PORT (8443), LAKESPACE_LOCAL_ADMIN (admin),
 # LAKESPACE_LOCAL_MIN_FREE_GIB (10: refuse to load or build below this).
+# LAKESPACE_LOCAL_CARGO_JOBS (parallel rustc jobs for the gateway image; 1 when
+# Docker has under 12 GiB of memory, otherwise one per CPU).
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -89,8 +96,36 @@ download_artifact() {
   die "could not download $name from run $run"
 }
 
+# A release: every image carries the version tag on the registry. Locally they
+# are tagged with their commit (from the image's revision label), like the
+# images of a run, so check_image_commit and the rollback see one name.
+load_release() {
+  local version=$1 registry image remote sha="" commit
+  [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "LAKESPACE_VERSION is vMAJOR.MINOR.PATCH, not $version"
+  registry=ghcr.io/$(gh repo view --json owner -q .owner.login | tr '[:upper:]' '[:lower:]')
+  for image in $images; do
+    remote="$registry/lakespace-$image:$version"
+    case $image in backend|notebook-runtime) need_space 3 ;; *) need_space 1 ;; esac
+    docker pull -q "$remote" >/dev/null || die "cannot pull $remote (is $version released? see the repository's Releases)"
+    commit=$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$remote")
+    [[ -n $commit ]] || die "$remote carries no revision label"
+    [[ -z $sha || $sha == "$commit" ]] || die "the images of $version come from different commits"
+    sha=$commit
+    docker tag "$remote" "lakespace-$image:${sha:0:12}"
+    docker rmi "$remote" >/dev/null
+    say "pulled lakespace-$image $version (${sha:0:12}, $(arch)) from $registry"
+  done
+  set_state TAG "${sha:0:12}"
+  set_state VERSION "$version"
+}
+
 load_images() {
   local run=${LAKESPACE_IMAGES_RUN:-} sha tag image tmp
+  if [[ -n ${LAKESPACE_VERSION:-} ]]; then
+    [[ -z $run ]] || die "set LAKESPACE_VERSION or LAKESPACE_IMAGES_RUN, not both"
+    load_release "$LAKESPACE_VERSION"
+    return
+  fi
   if [[ -z $run ]]; then
     run=$(gh run list -R "$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
       --workflow images.yml --branch "${LAKESPACE_IMAGES_BRANCH:-main}" \
@@ -104,10 +139,21 @@ load_images() {
   # The trap clears itself: a RETURN trap stays set and would fire again
   # when the caller returns, after $tmp is gone ("tmp: unbound variable").
   trap 'rm -rf "$tmp"; trap - RETURN' RETURN
+  local registry
+  registry=ghcr.io/$(gh repo view --json owner -q .owner.login | tr '[:upper:]' '[:lower:]')
   for image in $images; do
     docker image inspect "lakespace-$image:$tag" >/dev/null 2>&1 && continue
     # Peak: the compressed download plus the loaded image.
     case $image in backend|notebook-runtime) need_space 3 ;; *) need_space 1 ;; esac
+    # The registry sends only the layers this machine lacks. When the pull
+    # fails (no network to ghcr.io, or a run from before the registry
+    # push), the run's artifact is loaded instead.
+    if docker pull -q "$registry/lakespace-$image:$tag" >/dev/null 2>&1; then
+      docker tag "$registry/lakespace-$image:$tag" "lakespace-$image:$tag"
+      docker rmi "$registry/lakespace-$image:$tag" >/dev/null
+      say "pulled lakespace-$image:$tag ($(arch)) from $registry"
+      continue
+    fi
     say "loading lakespace-$image:$tag ($(arch)) from run $run"
     download_artifact "$run" "lakespace-$image-$(arch)" "$tmp/$image.zip"
     unzip -p "$tmp/$image.zip" "lakespace-$image.tar.gz" | gunzip -c | docker load -q
@@ -133,8 +179,21 @@ build_images() {
         "$repo/docker/notebook-runtime"
     else
       local file=docker/$image.Dockerfile
-      [[ $image == gateway ]] && file=docker/lakespace-gateway.Dockerfile
-      DOCKER_BUILDKIT=1 docker build --label "$revision" -f "$repo/$file" -t "lakespace-$image:$tag" "$repo"
+      local args=()
+      if [[ $image == gateway ]]; then
+        file=docker/lakespace-gateway.Dockerfile
+        # Under 12 GiB of Docker memory, compile one crate at a time: two of
+        # the largest at once run out of memory (LAKESPACE_LOCAL_CARGO_JOBS
+        # overrides; empty means one job per CPU).
+        local jobs=${LAKESPACE_LOCAL_CARGO_JOBS-}
+        if [[ -z ${LAKESPACE_LOCAL_CARGO_JOBS+set} ]] &&
+          (( $(docker info --format '{{.MemTotal}}') < 12 * 1024 ** 3 )); then
+          jobs=1
+        fi
+        [[ -n $jobs ]] && args+=(--build-arg "LAKESPACE_CARGO_JOBS=$jobs")
+      fi
+      DOCKER_BUILDKIT=1 docker build ${args[@]+"${args[@]}"} --label "$revision" -f "$repo/$file" \
+        -t "lakespace-$image:$tag" "$repo"
     fi
     docker builder prune --force >/dev/null
     docker image prune --force >/dev/null
@@ -571,6 +630,7 @@ up() {
   done
   command -v docker >/dev/null && command -v python3 >/dev/null || die "docker and python3 are required"
   mkdir -p "$dir" && chmod 700 "$dir"
+  set_state VERSION ""
   if $build; then build_images; else load_images; fi
   check_image_commit "$allow"
   render

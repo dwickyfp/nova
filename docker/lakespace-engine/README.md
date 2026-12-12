@@ -20,6 +20,7 @@ All of them are in `docker/docker-compose-engine.yml` under the
 | `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog (Polaris 1.9.1) |
 | `lakespace-engine-bootstrap` | One-shot, idempotent ([`bootstrap.py`](bootstrap.py)): engine database logins and migrations, the lake catalog and one Polaris principal per engine function, runtime TLS, the gateway configuration |
 | `lakespace-gateway` | The Flight SQL gateway (`docker/lakespace-gateway.Dockerfile`), TLS on port 32010 inside the network |
+| `lakespace-worker-scheduler`, `lakespace-executor` | Opt-in, `lakespace-cluster` profile: the distributed scheduler and executors (`lakespace-worker`) for eligible reads; see [below](#distributed-reads-lakespace-cluster-opt-in) |
 
 The service definitions follow the tested template in
 [`engine/catalog-stack`](../../engine/catalog-stack/compose.yaml) and reuse
@@ -101,6 +102,36 @@ configuration.
 CI's "LakeSpace engine Compose profile" job starts the profile from fresh volumes,
 reruns the bootstrap, upgrades an engine database with the earlier names (see
 below), and signs in to the gateway over this TLS by identity assertion.
+
+## Distributed reads (`lakespace-cluster`, opt-in)
+
+The `lakespace-cluster` profile adds a `lakespace-worker` scheduler and
+executors from the gateway image. Without it, and without
+`LAKESPACE_ENGINE_SCHEDULER`, every statement runs on the gateway as before.
+
+```sh
+LAKESPACE_ENGINE_SCHEDULER=lakespace-worker-scheduler:50050 \
+docker compose -f docker/docker-compose-engine.yml \
+  --profile lakespace-engine --profile lakespace-cluster \
+  up -d --build --wait --scale lakespace-executor=2 lakespace-gateway lakespace-executor
+```
+
+- The bootstrap adds the `lakespace_executor` principal (catalog role
+  `engine_scan`, `TABLE_READ_DATA` only) and writes `scheduler.json` (planner
+  principal) and `executor.json` (executor principal) next to
+  `gateway.json`, mode 600. Workers load table-scoped credentials from
+  Polaris themselves; no plan carries one.
+- With `LAKESPACE_ENGINE_SCHEDULER` set, `gateway.json` gains `distributed`
+  for the lake database (`LAKESPACE_ENGINE_CLUSTER_PARTITIONS`, default 16).
+  Rerun the bootstrap and restart the gateway after changing it.
+- `--scale lakespace-executor=N` adds or removes executors. A new executor
+  registers with the scheduler and its free slots take tasks from then on;
+  nothing restarts. Under light load it can stay idle until the other
+  executors' slots are taken (Ballista's default distribution). Scale-down has no drain: what happens to a query whose executor
+  stops is not tested, so remove executors only when no query runs.
+- What runs on the cluster, what stays on the gateway, and the measured
+  effect are in
+  [Distributed workers](../../docs/architecture/native-engine/DISTRIBUTED_WORKERS.md).
 
 ## Engine database names
 

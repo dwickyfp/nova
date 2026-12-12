@@ -1,5 +1,7 @@
 # Native engine roadmap gap audit (M0–M6, W1–W5)
 
+> **Record of 2026-12-04.** Since then W5 made the Rust engine the only engine (StarRocks and Ranger removed, 2026-12-07); cancellation while queued or planning, the policy store and `CHANGES` (TT-006/007) landed, and the D4 migration tool was cancelled with the fresh start. Current state: `python3 scripts/w5_readiness.py`, the [conformance registry](../../../engine/crates/lakespace-sql/conformance/registry.tsv) and the [M6 exit review](../production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#native-engine-m6-exit-review).
+
 - State: `main` at `51d55624` (2026-12-04), read only. Nothing here changes
   product behavior; StarRocks stays the only product engine until W5.
 - Sources: the [implementation handoff](source/IMPLEMENTATION_HANDOFF.md)

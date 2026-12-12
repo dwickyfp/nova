@@ -105,7 +105,7 @@ describe("tool chip model", () => {
   it("formats durations", () => {
     expect(formatDuration(640)).toBe("640 ms");
     expect(formatDuration(2400)).toBe("2.4 s");
-    expect(formatDuration(65_000)).toBe("1 m 5 s");
+    expect(formatDuration(65_000)).toBe("1m 05s");
     expect(formatDuration(undefined)).toBeUndefined();
   });
 });

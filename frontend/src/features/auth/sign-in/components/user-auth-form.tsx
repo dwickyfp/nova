@@ -1,4 +1,4 @@
-import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
+import { NEW_PASSWORD_RULE, PASSWORD_HISTORY_NOTE, validNewPassword } from "@/lib/new-password";
 import { useCallback, useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -298,7 +298,8 @@ export function UserAuthForm({
           {...props}
         >
           <div className="rounded-md bg-muted px-3 py-2 type-caption text-ink-secondary">
-            Your administrator requires a new password before first use.
+            Your administrator requires a new password before first use.{" "}
+            {PASSWORD_HISTORY_NOTE}
           </div>
           <FormField
             control={setupForm.control}
@@ -307,7 +308,12 @@ export function UserAuthForm({
               <FormItem>
                 <FormLabel>New password</FormLabel>
                 <FormControl>
-                  <PasswordInput placeholder="Enter new password" {...field} />
+                  <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
+                    placeholder="Enter new password"
+                    {...field}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -321,6 +327,8 @@ export function UserAuthForm({
                 <FormLabel>Confirm password</FormLabel>
                 <FormControl>
                   <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
                     placeholder="Confirm new password"
                     {...field}
                   />
@@ -358,8 +366,9 @@ export function UserAuthForm({
               <FormItem>
                 <FormLabel>New password</FormLabel>
                 <FormControl>
-                  <Input
-                    type="password"
+                  <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
                     placeholder="Enter new password"
                     {...field}
                   />
@@ -375,8 +384,9 @@ export function UserAuthForm({
               <FormItem>
                 <FormLabel>Confirm password</FormLabel>
                 <FormControl>
-                  <Input
-                    type="password"
+                  <PasswordInput
+                    autoComplete="new-password"
+                    className="h-8"
                     placeholder="Confirm new password"
                     {...field}
                   />
@@ -409,7 +419,13 @@ export function UserAuthForm({
             <FormItem>
               <FormLabel>Username</FormLabel>
               <FormControl>
-                <Input placeholder="Enter your username" {...field} />
+                <Input
+                  autoComplete="username"
+                  autoFocus
+                  className="h-8"
+                  placeholder="Enter your username"
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -422,7 +438,11 @@ export function UserAuthForm({
             <FormItem>
               <FormLabel>Password</FormLabel>
               <FormControl>
-                <PasswordInput placeholder="********" {...field} />
+                <PasswordInput
+                  autoComplete="current-password"
+                  className="h-8"
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>

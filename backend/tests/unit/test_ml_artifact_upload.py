@@ -66,6 +66,9 @@ async def test_failed_model_artifact_cleanup_retains_retryable_registry_identity
     )
     service.repository = Mock()
     service.repository.delete_model = AsyncMock()
+    # The caller owns the model, so the access check needs no store read.
+    service.repository.model_row = AsyncMock(
+        return_value={"model_id": "owned-model", "created_by": "alice"})
     with pytest.raises(OSError, match="model metadata retained") as error:
         await service.delete_model(
             "owned-model", actor=SecurityContext("alice", "analyst"), database_name="db"

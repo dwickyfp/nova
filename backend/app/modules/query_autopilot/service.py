@@ -26,7 +26,6 @@ from app.modules.query_autopilot.engine_state import (
     inspect_object,
     object_name,
     quote_path,
-    resource_group_state,
     wait_ready,
 )
 from app.modules.query_autopilot.evidence import EvidenceCollector, plan_diff, plan_uses_object
@@ -69,6 +68,24 @@ class Conflict(ValueError):
     pass
 
 
+class NotFound(LookupError):
+    pass
+
+
+#: Suggestion states the Autopilot tab lists under Open; only these can be sent.
+OPEN_STATES = frozenset(
+    {
+        State.PROPOSED,
+        State.VALIDATING,
+        State.INCONCLUSIVE,
+        State.BLOCKED,
+        State.READY_AUTO,
+        State.READY_APPROVAL,
+        State.APPROVED,
+    }
+)
+
+
 def public_record(record: dict) -> dict:
     # Session handles and opaque payload locations belong to the worker, not UI state.
     if (
@@ -100,6 +117,66 @@ def public_record(record: dict) -> dict:
         return value
 
     return redact(record)
+
+
+def family_key(candidate: dict) -> str | None:
+    """The id of the family record a suggestion came from: digest([family, cohort])."""
+    try:
+        cohort = Scope.model_validate(candidate["scope"]).cohort_id
+        return digest([str(candidate["family_id"]), cohort])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def family_summary(record: dict) -> dict:
+    """The figures a suggestion card shows, from its family record (aggregation.py).
+
+    Only measured values: the run count, median and p95 of the successful runs
+    in the baseline windows, and when the query last ran. The canonical text
+    is the family's, exactly as ``/families`` returns it (``None`` when the
+    gateway gave no normalized text).
+    """
+    baseline = record.get("baseline") or {}
+
+    def number(key: str) -> float | None:
+        value = baseline.get(key)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    runs = number("historical_count")
+    return {
+        "canonical": record.get("canonical"),
+        "classified": bool(record.get("classified")),
+        "tables": list(record.get("tables") or []),
+        "runs": int(runs) if runs is not None else None,
+        "median_ms": number("historical_p50"),
+        "p95_ms": number("historical_p95"),
+        "baseline_window": "seasonal" if baseline.get("seasonal") else "14_days",
+        "last_observed_at": record.get("last_observed_at"),
+    }
+
+
+def experiment_summary(record: dict) -> dict | None:
+    """The sandbox measurement behind a suggestion, when its experiment measured one."""
+    result = record.get("result") or {}
+    improvement = result.get("improvement")
+    if not isinstance(improvement, (int, float)) or isinstance(improvement, bool):
+        return None
+    return {
+        "status": result.get("status"),
+        "improvement": improvement,
+        "repetitions": result.get("repetitions"),
+    }
+
+
+def send_summary(row: dict) -> dict:
+    return {
+        "recipient": row["recipient"],
+        "sent_by": row["sender"],
+        "sent_at": row["sent_at"].isoformat()
+        if isinstance(row["sent_at"], datetime)
+        else str(row["sent_at"]),
+        "candidate_version": row["candidate_version"],
+    }
 
 
 class AutopilotService:
@@ -147,6 +224,85 @@ class AutopilotService:
             security_context_version=user.get("security_context_version"),
             session_id=user.get("session_id"),
         )
+
+    async def suggestions(self, rows: list[dict]) -> list[dict]:
+        """Suggestions with their family figures, measured gain and recorded send.
+
+        Runs inside the caller's ``acting`` scope: every read is the caller's,
+        under the same row security as ``/families``, ``/experiments`` and the
+        sends the caller may see.
+        """
+        keys = {row["id"]: family_key(row) for row in rows}
+        families = await self.repo.get_many(
+            "families", [key for key in keys.values() if key]
+        )
+        experiments = await self.repo.get_many(
+            "experiments", [row["experiment_id"] for row in rows if row.get("experiment_id")]
+        )
+        sends = await self.repo.sends([row["id"] for row in rows])
+        enriched = []
+        for row in rows:
+            family = families.get(keys[row["id"]] or "")
+            experiment = experiments.get(row.get("experiment_id") or "")
+            send = sends.get(row["id"])
+            enriched.append(
+                {
+                    **row,
+                    "family": family_summary(family) if family else None,
+                    "experiment_result": experiment_summary(experiment) if experiment else None,
+                    "sent": send_summary(send) if send else None,
+                }
+            )
+        return enriched
+
+    async def send_to_owner(
+        self, candidate_id: str, *, version: int, idempotency_key: str, user: dict
+    ) -> tuple[dict, bool]:
+        """Send an open suggestion to the person it runs as (the scope principal).
+
+        Only an active ACCOUNTADMIN (the router checks, the store checks again).
+        The store records the send once per suggestion and audits it in the
+        same transaction; a refusal is audited here. Returns the send and
+        whether this call recorded it (a suggestion already sent returns the
+        recorded send).
+        """
+        operation_id = digest(
+            [
+                user["username"],
+                user["active_role"],
+                user["security_context_version"],
+                "send",
+                idempotency_key,
+            ]
+        )
+        with acting(request_actor(user)):
+            raw = await self.repo.get("opportunities", candidate_id)
+            if raw is not None:
+                # A suggestion is sent once: a retry, or a second administrator,
+                # gets the recorded send.
+                sent = (await self.repo.sends([candidate_id])).get(candidate_id)
+                if sent is not None:
+                    return {"opportunity_id": candidate_id, **send_summary(sent)}, False
+            reason = None
+            if raw is None:
+                reason = "candidate_not_found"
+            elif int(raw.get("version") or 0) != version:
+                reason = "candidate_version_changed"
+            elif raw.get("state") not in OPEN_STATES:
+                reason = "candidate_not_open"
+            if reason:
+                await self.audit(user, "SEND", candidate_id, status="DENIED", reason=reason)
+                if raw is None:
+                    raise NotFound(reason)
+                raise Conflict(reason)
+            try:
+                row, created = await self.repo.send(
+                    candidate_id, version=version, operation_id=operation_id
+                )
+            except ValueError as exc:
+                await self.audit(user, "SEND", candidate_id, status="DENIED", reason=str(exc))
+                raise Conflict(str(exc)) from None
+        return {"opportunity_id": candidate_id, **send_summary(row)}, created
 
     async def save_policy(self, policy: Policy, user: dict) -> Policy:
         with acting(request_actor(user)):
@@ -248,11 +404,6 @@ class AutopilotService:
             or candidate.policy_version != policy.version
         ):
             raise Conflict("candidate_context_changed")
-        if (
-            candidate.kind == "RESOURCE_GROUP"
-            and candidate.parameters.get("resource_group") != enrollment.production_resource_group
-        ):
-            raise ValueError("resource_group_not_enrolled")
         if not set(candidate.targets).issubset(enrollment.table_mapping):
             raise ValueError("target_not_enrolled")
         if (
@@ -579,15 +730,9 @@ class AutopilotService:
                 "candidate:" + candidate.id,
                 *("object:" + t for t in candidate.targets),
                 "sandbox:" + enrollment.sandbox_database,
-                "resource-group:" + enrollment.budget.resource_group,
                 *(
                     ("mv:" + candidate.scope.database + ":" + object_name(candidate),)
                     if candidate.kind == "REFRESH_POLICY"
-                    else ()
-                ),
-                *(
-                    ("resource-group:" + enrollment.production_resource_group,)
-                    if candidate.kind == "RESOURCE_GROUP" and enrollment.production_resource_group
                     else ()
                 ),
             ),
@@ -1009,19 +1154,6 @@ class AutopilotService:
                 )
             trial_candidate = candidate
             refresh_source = None
-            resource_source = None
-            resource_budget = None
-            if candidate.kind == "RESOURCE_GROUP":
-                trial_group = "lakespace_ap_" + digest([candidate.id, job["id"]])[:24]
-                trial_candidate = candidate.model_copy(
-                    update={
-                        "owned_object": "sandbox-resource-group:" + trial_group,
-                        "parameters": {
-                            **candidate.parameters,
-                            "resource_group": trial_group,
-                        },
-                    }
-                )
             if candidate.kind == "REFRESH_POLICY":
                 trial_candidate = candidate.model_copy(
                     update={
@@ -1037,42 +1169,14 @@ class AutopilotService:
                 self.sql.connection(candidate.scope) as source_conn,
                 self.sql.connection(sandbox, sandbox=True) as connection,
             ):
-                group = check_identifier(enrollment.budget.resource_group, field="resource group")
-                if candidate.kind == "RESOURCE_GROUP":
-                    from app.modules.query_autopilot.resource_trial import (
-                        trial_group_statement,
-                        validate_resource_baseline,
-                    )
-
-                    inventory = await self.sql.execute(
-                        "SHOW RESOURCE GROUPS ALL",
-                        sandbox,
-                        connection=connection,
-                        category="diagnostic",
-                    )
-                    production_inventory = await self.sql.execute(
-                        "SHOW RESOURCE GROUPS ALL", candidate.scope,
-                        connection=source_conn, category="diagnostic",
-                    )
-                    resource_source = validate_resource_baseline(
-                        production_inventory, cast(str, enrollment.production_resource_group),
-                        inventory, group,
-                    )
-                    resource_budget = resource_group_state(inventory, group)
-                    statements = (
-                        trial_group_statement(
-                            inventory, group, trial_group, candidate.parameters["properties"]
-                        ),
-                    )
-                for setting in (
-                    f"SET resource_group = '{group}'",
-                    f"SET query_mem_limit = {enrollment.budget.max_memory_bytes}",
-                    f"SET query_timeout = {enrollment.budget.timeout_seconds}",
-                    "SET enable_profile = true",
-                ):
-                    await self.sql.execute(
-                        setting, sandbox, connection=connection, category="experiment"
-                    )
+                # The enrollment's budget as the gateway takes it: a statement
+                # timeout on the sandbox session. The engine has no resource
+                # groups, per-query memory limit or profile switch.
+                await self.sql.execute(
+                    "ALTER SESSION SET STATEMENT_TIMEOUT = "
+                    f"{int(enrollment.budget.timeout_seconds)} SECONDS",
+                    sandbox, connection=connection, category="experiment",
+                )
                 evidence = EvidenceCollector(self.sql, self.repo, self.payloads)
                 plans = {}
                 trial_ownership: dict[str, Any] = {}
@@ -1105,23 +1209,6 @@ class AutopilotService:
                             candidate, candidate.scope, source_conn
                         )
                         if current_object.binding != refresh_source.binding:
-                            return False
-                    if resource_source is not None:
-                        source_inventory = await self.sql.execute(
-                            "SHOW RESOURCE GROUPS ALL", candidate.scope,
-                            connection=source_conn, category="diagnostic",
-                        )
-                        budget_inventory = await self.sql.execute(
-                            "SHOW RESOURCE GROUPS ALL", sandbox,
-                            connection=connection, category="diagnostic",
-                        )
-                        if (
-                            resource_group_state(
-                                source_inventory, enrollment.production_resource_group,
-                            ).binding != resource_source.binding
-                            or resource_group_state(budget_inventory, group).binding
-                            != resource_budget.binding
-                        ):
                             return False
                     return True
 
@@ -1203,9 +1290,6 @@ class AutopilotService:
                         )
                     if refresh_source is not None:
                         intent["refresh_source"] = asdict(refresh_source)
-                    if resource_source is not None:
-                        intent["resource_source"] = asdict(resource_source)
-                        intent["resource_budget"] = asdict(resource_budget)
                     await self.repo.put(
                         "experiments",
                         job["id"],
@@ -1214,7 +1298,7 @@ class AutopilotService:
                         cohort_id=candidate.scope.cohort_id,
                         state="APPLYING",
                     )
-                    if candidate.kind in {"MATERIALIZED_VIEW", "ADD_INDEX", "RESOURCE_GROUP"}:
+                    if candidate.kind in {"MATERIALIZED_VIEW", "ADD_INDEX"}:
                         inspection = trial_candidate.model_copy(update={"targets": targets})
                         if (await inspect_object(self.sql, inspection, sandbox, connection)).exists:
                             raise ValueError(
@@ -1260,7 +1344,7 @@ class AutopilotService:
                             cohort_id=candidate.scope.cohort_id,
                             state="APPLIED",
                         )
-                    if candidate.kind in {"MATERIALIZED_VIEW", "ADD_INDEX", "RESOURCE_GROUP"}:
+                    if candidate.kind in {"MATERIALIZED_VIEW", "ADD_INDEX"}:
                         owned = await wait_ready(self.sql, inspection, sandbox, connection)
                         trial_ownership.update(candidate=inspection, state=owned)
                         intent["owned_object"] = asdict(owned)
@@ -1272,13 +1356,6 @@ class AutopilotService:
                             family_id=candidate.family_id,
                             cohort_id=candidate.scope.cohort_id,
                             state="APPLIED",
-                        )
-                    if candidate.kind == "RESOURCE_GROUP":
-                        await self.sql.execute(
-                            f"SET resource_group = '{trial_group}'",
-                            sandbox,
-                            connection=connection,
-                            category="experiment",
                         )
                     after_plan = await evidence.plan(
                         candidate.family_id, sandbox, replay, connection
@@ -1341,13 +1418,6 @@ class AutopilotService:
                 )
                 cleanup = "not_required"
                 if trial_ownership:
-                    if candidate.kind == "RESOURCE_GROUP":
-                        await self.sql.execute(
-                            f"SET resource_group = '{group}'",
-                            sandbox,
-                            connection=connection,
-                            category="experiment",
-                        )
                     cleanup = await self.cleanup_trial(
                         trial_ownership["candidate"],
                         trial_ownership["state"],
@@ -1371,8 +1441,6 @@ class AutopilotService:
                         "enrollment": enrollment.model_dump(mode="json"),
                         "candidate": candidate.binding,
                         "refresh_source": asdict(refresh_source) if refresh_source else None,
-                        "resource_source": asdict(resource_source) if resource_source else None,
-                        "resource_budget": asdict(resource_budget) if resource_budget else None,
                         "application_definition_digest": application_definition_digest,
                     }
                 )
@@ -1391,8 +1459,6 @@ class AutopilotService:
                     "cleanup": cleanup,
                     "enrollment_binding": digest(enrollment.model_dump(mode="json")),
                     "refresh_source": asdict(refresh_source) if refresh_source else None,
-                    "resource_source": asdict(resource_source) if resource_source else None,
-                    "resource_budget": asdict(resource_budget) if resource_budget else None,
                     "trial_candidate": trial_ownership["candidate"].model_dump(mode="json")
                     if trial_ownership
                     else None,
@@ -1440,8 +1506,6 @@ class AutopilotService:
                 return {"state": "COMPLETED", "reason": result.reason}
         except Exception as exc:
             reason = str(exc) if str(exc) in {
-                "sandbox_resource_baseline_differs_from_production",
-                "production_resource_group_unavailable",
                 "policy_revision_unavailable", "policy_revision_changed",
             } else "experiment_identity_evidence_or_engine_unavailable"
             await self._candidate(
@@ -1879,22 +1943,6 @@ class AutopilotService:
                 "EXPLAIN " + sample, candidate.scope, connection=caller, category="diagnostic"
             )
             before_object = None
-            if candidate.kind == "RESOURCE_GROUP":
-                inventory = await self.sql.execute(
-                    "SHOW RESOURCE GROUPS ALL", actor,
-                    connection=connection, category="diagnostic",
-                )
-                for key, name in (
-                    ("resource_source", enrollment.production_resource_group),
-                    ("resource_budget", enrollment.budget.resource_group),
-                ):
-                    tested = experiment.get(key)
-                    if not tested or ObjectState(**tested).binding != resource_group_state(
-                        inventory, cast(str, name),
-                    ).binding:
-                        reason = "resource_group_changed_since_experiment"
-                        await self._candidate(transition(candidate, State.BLOCKED, reason=reason))
-                        return {"state": "BLOCKED", "reason": reason}
             if candidate.kind == "PLAN_BASELINE":
                 before_object = await baseline_for_sample(self.sql, sample, actor, connection)
                 if before_object.exists:

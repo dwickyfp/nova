@@ -302,7 +302,7 @@ function VersionHistoryWorkspace({
                     variant={
                       selected === item.version_id ? "secondary" : "ghost"
                     }
-                    className="h-auto min-h-11 shrink-0 justify-start whitespace-normal p-3 text-start"
+                    className="h-auto max-sm:min-h-11 shrink-0 justify-start whitespace-normal p-3 text-start"
                     aria-pressed={selected === item.version_id}
                     onClick={() => inspect(item.version_id)}
                   >
@@ -322,7 +322,7 @@ function VersionHistoryWorkspace({
               </div>
               <div className="flex shrink-0 justify-between gap-2 border-t p-2">
                 <Button
-                  className="min-h-11"
+                  className="max-sm:min-h-11"
                   variant="ghost"
                   disabled={offset === 0}
                   onClick={() => setOffset(offset - 30)}
@@ -330,7 +330,7 @@ function VersionHistoryWorkspace({
                   Newer
                 </Button>
                 <Button
-                  className="min-h-11"
+                  className="max-sm:min-h-11"
                   variant="ghost"
                   disabled={!history.data?.has_more}
                   onClick={() => setOffset(offset + 30)}
@@ -437,7 +437,7 @@ function VersionHistoryWorkspace({
             <div className="flex flex-wrap justify-end gap-2">
               <Button
                 variant="outline"
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 onClick={() => changeOpen(false)}
               >
                 Close
@@ -445,7 +445,7 @@ function VersionHistoryWorkspace({
               {manifested && (
                 <Button
                   variant="outline"
-                  className="min-h-11"
+                  className="max-sm:min-h-11"
                   disabled={
                     hasUnsavedEdits ||
                     !selected ||
@@ -461,7 +461,7 @@ function VersionHistoryWorkspace({
                 </Button>
               )}
               <Button
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 disabled={
                   hasUnsavedEdits ||
                   !selected ||

@@ -24,6 +24,8 @@ def generate(root: Path) -> None:
         transforms = {(r["source_table"], r["source_column"]): r for r in csv.DictReader(handle)}
     tables = []
     for owner in owners:
+        if owner["source_class"] == "pg_native":
+            continue  # created in PostgreSQL, nothing to import
         name = owner["source_table"]
         source = observed.get(name)
         columns = []

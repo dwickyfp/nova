@@ -12,6 +12,8 @@ const models = [
     latest_status: 'ready', latest_version: 2 },
   { model_id: 'd', model_name: 'churn_model', model_type: 'classification', target_column: 'churned',
     latest_status: 'TRAINING', latest_version: 3 },
+  { model_id: 'e', model_name: 'shared_scores', model_type: 'regression', access: 'usage',
+    created_by: 'bo', latest_status: 'READY', latest_version: 1 },
 ]
 
 vi.mock('@/lib/api-client', () => ({
@@ -47,4 +49,12 @@ it('marks a model an alias points at as serving and filters to it', async () => 
   await screen.getByRole('radio', { name: /Training/ }).click()
   await expect.element(screen.getByText('churn_model', { exact: true })).toBeVisible()
   await expect.element(screen.getByText('Customer groups', { exact: true })).not.toBeInTheDocument()
+})
+
+it('offers changes only on the models the caller owns', async () => {
+  const screen = await render(<ModelsTab />)
+  await screen.getByRole('button', { name: 'More for shared_scores' }).click()
+  await expect.element(screen.getByRole('menuitem', { name: 'View versions' })).toBeVisible()
+  await expect.element(screen.getByRole('menuitem', { name: 'Delete model' })).not.toBeInTheDocument()
+  await expect.element(screen.getByRole('menuitem', { name: 'Edit description' })).not.toBeInTheDocument()
 })

@@ -143,7 +143,7 @@ export function SkeletonListRows({ count = 4, label = 'Loading' }: { count?: num
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
-          className='flex h-[52px] items-center gap-3 rounded-xl border border-border bg-surface px-3.5'
+          className='flex h-[52px] shrink-0 items-center gap-3 rounded-xl border border-border bg-surface px-3.5'
         >
           <span className='size-7 rounded-md bg-muted' />
           <span className='flex flex-col gap-2'>

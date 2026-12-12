@@ -53,7 +53,7 @@ export function EntitiesList({ entities, loading, error, retry, busy, onDeprecat
   }
   if (!entities?.length) {
     return <EmptyState icon={Fingerprint} title='No entities yet'
-      description='Click New entity, then give it a name and the key columns that identify it.' />
+      description='Name an entity and the key columns that identify it.' />
   }
   return <>
     <ListRows role='list' aria-label='Entities'>

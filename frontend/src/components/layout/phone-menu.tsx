@@ -82,7 +82,7 @@ function SectionRows({ section, onNavigate }: { section: NavSection; onNavigate:
           <span className='truncate'>{section.title}</span>
           <span className='truncate text-[12px] leading-4 font-normal text-muted-foreground'>{sectionSummary(section)}</span>
         </span>
-        <ChevronDown aria-hidden='true' className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
+        <ChevronDown aria-hidden='true' className={cn('size-4 shrink-0 text-muted-foreground', open && 'rotate-180')} />
       </button>
       {open ? (
         <ul id={id} className='flex flex-col pb-1 ps-8'>

@@ -13,8 +13,11 @@ and the engine's answer in ``lakespace-gateway``.
 from __future__ import annotations
 
 import pytest
+from fakeredis.aioredis import FakeRedis
 
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
+from app.core.redis import session_store
+from app.modules.auth import session_roles
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users import lakespace_roles
 from app.modules.users.lakespace_roles import LakeSpaceRoleAdmin, RoleAdminError
@@ -52,7 +55,11 @@ async def admin(store, monkeypatch):  # noqa: F811
     web = await store.database("web")
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
     monkeypatch.setattr(lakespace_roles, "_caller_session", lambda actor: _NoGrants())
-    return LakeSpaceRoleAdmin()
+    # A revoked role is published to the holders' open sessions.
+    monkeypatch.setattr(session_roles, "metadata_db", lambda: web)
+    async with FakeRedis(decode_responses=True) as redis:
+        monkeypatch.setattr(session_store, "_redis", redis)
+        yield LakeSpaceRoleAdmin()
 
 
 async def test_roles_are_created_listed_and_dropped(admin, store) -> None:  # noqa: F811
@@ -106,8 +113,8 @@ async def test_members_are_users_and_the_hierarchy(admin, store) -> None:  # noq
         await admin.remove_member(ADMIN, "senior", member_type="role", member="analyst")
     members = await admin.members(ADMIN, "analyst")
     assert (members["users"], members["parent_roles"]) == ([], [])
-    # A role a user still holds is not dropped.
-    with pytest.raises(MetadataIntegrityViolation):
+    # A role a user still holds is not dropped, and the refusal says who holds it.
+    with pytest.raises(RoleAdminError, match=r"still granted to 1 user \(.+\)\. Revoke it"):
         await admin.drop_role(ADMIN, "reader")
 
 

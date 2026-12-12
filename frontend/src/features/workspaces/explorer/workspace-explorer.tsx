@@ -750,7 +750,7 @@ export function WorkspaceExplorer({
           <div
             className={cn(
               "flex shrink-0 items-center border bg-surface focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20",
-              touch ? "h-11 gap-2 rounded-[10px] border-input px-2.5" : "h-6 gap-1.5 rounded-md border-input px-2",
+              touch ? "h-11 gap-2 rounded-[10px] border-input px-2.5" : "h-[26px] gap-1.5 rounded-(--radius-nav) border-shell ps-2 pe-[5px]",
             )}
           >
             <Search aria-hidden className={cn("shrink-0 text-muted-foreground", touch ? "size-4" : "size-[13px]")} />

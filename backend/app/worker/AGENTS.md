@@ -25,7 +25,11 @@ own approved durable handoff is implemented.
 The outbox role publishes committed job identifiers to the capped Redis wakeup
 stream. It uses the outbox PG login, opens no engine/session pools and never
 executes a job effect. Unknown publication acknowledgments may repeat a wakeup;
-consumers still claim work in PG. Interactive agent separation and full dependency
+consumers still claim work in PG. The same role applies committed SQL role
+revokes to open sessions: it claims `lakespace_session_role_fences` events
+with a lease and fencing token, sets the affected users' role epoch in the
+session store (idempotent per event) and records a receipt
+(`modules/auth/session_role_fences.py`). Interactive agent separation and full dependency
 readiness remain target work, not implied by worker-role names. Current
 process-local consent/cancel ownership constrains agent routing. Interactive
 Agent and assistant routes use the web metadata login. Preserve the

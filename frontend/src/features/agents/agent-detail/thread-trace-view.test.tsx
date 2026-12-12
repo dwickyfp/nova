@@ -458,7 +458,7 @@ describe("ThreadTraceView", () => {
     const row = (name: string) =>
       screen.getByRole("button", { name: new RegExp(`^${name}`) });
     // The planning call had no provider step of its own; it is still shown.
-    await expect.element(row("LLM planning")).toHaveTextContent("9.0 s");
+    await expect.element(row("LLM planning")).toHaveTextContent("9 s");
     await expect.element(row("Preparation")).toHaveTextContent("1.1 s");
     await expect.element(row("LLM response generation")).toHaveTextContent("1.7 s");
     // The compose phase the response call covers is not a second row.

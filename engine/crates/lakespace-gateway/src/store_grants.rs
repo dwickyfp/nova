@@ -45,7 +45,7 @@ use lakespace_policy::{Governance, LakeSpacePolicy, Object, ScopedKind, TableNam
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
     Actor, GrantLookup, GrantOn, GrantRow, Inspection, PolicyChange, Privilege, PrivilegeChange,
-    Securable, TablePolicy,
+    RoleChange, RoleDefined, RoleDefinition, RoleRow, Securable, TablePolicy,
 };
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
@@ -81,6 +81,9 @@ pub struct StorePolicy {
     listed: Vec<crate::policy_store::StoredGrant>,
     /// The store's row access and masking policies, compiled.
     data: DataPolicies,
+    /// Each masking policy's `CREATE` statement, by full name: an
+    /// attachment is checked against the argument type it declares.
+    masking: BTreeMap<String, String>,
 }
 
 /// The store's row access and masking policies as compiled for one read.
@@ -190,6 +193,12 @@ impl StorePolicy {
     /// What `read` holds. A grant by name the policy engine cannot express
     /// is left out, so it grants nothing.
     pub fn new(read: StoredPrivileges) -> Self {
+        let masking = read
+            .policies
+            .iter()
+            .filter(|p| p.masking)
+            .map(|p| (p.name.clone(), p.definition.clone()))
+            .collect();
         let mut by_name = Governance::from_store(read.roles, read.revision.to_string());
         let mut users = std::collections::BTreeSet::new();
         for (user, roles) in read.users {
@@ -253,6 +262,7 @@ impl StorePolicy {
             users,
             listed,
             data: DataPolicies::default(),
+            masking,
         }
     }
 
@@ -445,12 +455,66 @@ pub trait PrivilegeWriter: Send + Sync {
             "row access and masking policies need the policy store",
         ))
     }
+
+    /// `GRANT ROLE` or `REVOKE ROLE` as the signed-in user (0136).
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT ROLE and REVOKE ROLE need the policy store",
+        ))
+    }
+
+    /// `CREATE ROLE` or `DROP ROLE` as the signed-in user (0139).
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "CREATE ROLE and DROP ROLE need the policy store",
+        ))
+    }
+
+    /// Removes the grants by name on a dropped internal database (0139).
+    async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        let _ = (database, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "DROP DATABASE needs the policy store",
+        ))
+    }
+
+    /// Every role with its comment, whether it is built in and the roles
+    /// it inherits directly, and the roles `user` holds directly, read now
+    /// (0068 `policy_store_roles`, 0077 `policy_store_user_roles`).
+    async fn listed_roles(&self, user: &str) -> Result<(Vec<RoleRow>, Vec<String>)> {
+        let _ = user;
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "SHOW ROLES needs the policy store",
+        ))
+    }
 }
 
 #[async_trait]
 impl PrivilegeWriter for PgPrivileges {
     async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
         PgPrivileges::change_policy(self, change, actor).await
+    }
+
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        PgPrivileges::change_role(self, change, actor).await
+    }
+
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        PgPrivileges::define_role(self, change, actor).await
+    }
+
+    async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        PgPrivileges::drop_database_grants(self, database, actor).await
+    }
+
+    async fn listed_roles(&self, user: &str) -> Result<(Vec<RoleRow>, Vec<String>)> {
+        PgPrivileges::listed_roles(self, user).await
     }
 
     async fn change(
@@ -829,6 +893,97 @@ impl GrantLookup for StoreGrants {
         Ok(())
     }
 
+    /// Records a role grant or revoke as `actor`, then reads the store
+    /// again, so the next statement sees the grantee's privileges (the
+    /// hierarchy) and roles (a user's activation).
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "GRANT ROLE and REVOKE ROLE need the policy store",
+            )
+        })?;
+        writer.change_role(change, actor).await?;
+        self.reload().await;
+        Ok(())
+    }
+
+    /// Records a role's creation or drop as `actor`, then reads the store
+    /// again, so the next statement sees the role (or its absence) and the
+    /// privileges of the roles that inherited a dropped one.
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "CREATE ROLE and DROP ROLE need the policy store",
+            )
+        })?;
+        let defined = writer.define_role(change, actor).await?;
+        if matches!(defined, RoleDefined::Created | RoleDefined::Dropped) {
+            self.reload().await;
+        }
+        Ok(defined)
+    }
+
+    /// The roles `actor` may see, read from the store now: every role for an
+    /// administrator role; otherwise the roles the user holds directly and
+    /// its active role, with every role these inherit, as the app's role
+    /// list shows a person who is not an administrator (0122
+    /// `policy_store_session_roles`).
+    async fn roles(&self, actor: &Actor) -> Result<Vec<RoleRow>> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "SHOW ROLES needs the policy store",
+            )
+        })?;
+        let (mut rows, held) = writer.listed_roles(&actor.user).await?;
+        if ADMINISTRATORS.contains(&actor.role.to_lowercase().as_str()) {
+            return Ok(rows);
+        }
+        let mut reached: std::collections::BTreeSet<String> = held.into_iter().collect();
+        reached.insert(actor.role.to_lowercase());
+        let mut queue: Vec<String> = reached.iter().cloned().collect();
+        while let Some(role) = queue.pop() {
+            if let Some(row) = rows.iter().find(|r| r.name == role) {
+                for inherited in &row.inherits {
+                    if reached.insert(inherited.clone()) {
+                        queue.push(inherited.clone());
+                    }
+                }
+            }
+        }
+        rows.retain(|r| reached.contains(&r.name));
+        Ok(rows)
+    }
+
+    /// Removes the grants by name on the dropped internal `database` as
+    /// `actor`, then reads the store again so no session keeps them.
+    async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "DROP DATABASE needs the policy store",
+            )
+        })?;
+        writer.drop_database_grants(database, actor).await?;
+        self.reload().await;
+        Ok(())
+    }
+
+    /// Reads the store again after a change made through another of its
+    /// clients (`DROP CURRENT GRANTS` through the ownership store). A failed
+    /// read leaves the snapshot to the next refresh.
+    async fn reload(&self) {
+        let Some(writer) = self.writer.as_ref() else {
+            return;
+        };
+        match writer.read().await {
+            Ok(read) => self.load(read).await,
+            Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
+        }
+    }
+
     /// Records a policy `change` as `actor`, then reads the store again so
     /// the next statement applies it.
     async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
@@ -838,12 +993,127 @@ impl GrantLookup for StoreGrants {
                 "row access and masking policies need the policy store",
             )
         })?;
+        self.check_policy(change).await?;
         writer.change_policy(change, actor).await?;
         match writer.read().await {
             Ok(read) => self.load(read).await,
             Err(e) => log::warn!("policy store not read after a policy change: {}", e.message),
         }
         Ok(())
+    }
+}
+
+impl StoreGrants {
+    /// Refuses a policy change the store would keep but no read could
+    /// honour, before it is written: a policy whose branch names a role
+    /// the store does not have (`LAKESPACE_OBJECT_NOT_FOUND`), and a mask
+    /// attached to a column of a type other than its argument's
+    /// (`LAKESPACE_TYPE_MISMATCH`). Asked of the snapshot, which must be
+    /// fresh. A mask the snapshot does not hold, or a table or column it
+    /// cannot see, is left to the store and the next compile.
+    async fn check_policy(&self, change: &PolicyChange) -> Result<()> {
+        let snapshot = || {
+            self.current().ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the roles of the policy store are not loaded",
+                )
+            })
+        };
+        match change {
+            PolicyChange::Create { definition, .. } | PolicyChange::Replace { definition, .. } => {
+                let policy = snapshot()?;
+                for role in policy_body(definition)?
+                    .branches
+                    .iter()
+                    .flat_map(|b| b.roles.iter())
+                {
+                    // As the engine folds a name: unquoted to lower case.
+                    let role = match role.quote_style {
+                        None => role.value.to_lowercase(),
+                        Some(_) => role.value.clone(),
+                    };
+                    if !policy.by_name.role_exists(&role) {
+                        return Err(LakeSpaceError::new(
+                            ErrorCode::ObjectNotFound,
+                            format!("role {role} does not exist"),
+                        )
+                        .with_hint("create the role first, or leave it out of the policy"));
+                    }
+                }
+                Ok(())
+            }
+            PolicyChange::Attach {
+                table,
+                column: Some(column),
+                name,
+                ..
+            } => {
+                let policy = snapshot()?;
+                let (Some(definition), Some(schemas)) = (policy.masking.get(name), &self.schemas)
+                else {
+                    return Ok(());
+                };
+                let Some((_, argument)) = policy_body(definition)?.params.first().cloned() else {
+                    return Ok(());
+                };
+                let key = (
+                    table.database.clone(),
+                    table.schema.clone(),
+                    table.table.clone(),
+                );
+                let Some(schema) = schemas.schema(&key).await? else {
+                    return Ok(());
+                };
+                let Ok(field) = schema.field_with_name(column) else {
+                    return Ok(());
+                };
+                let found = lakespace_sql::plan::types::lakespace_type(field);
+                if found.as_ref().map(any_length) == Some(any_length(&argument)) {
+                    return Ok(());
+                }
+                Err(LakeSpaceError::new(
+                    ErrorCode::TypeMismatch,
+                    format!(
+                        "masking policy {name} takes {argument}, and column {column} is {}",
+                        lakespace_sql::plan::types::type_name(field)
+                    ),
+                )
+                .with_hint("attach a masking policy whose argument has the column's type"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The body of a stored policy's `CREATE` statement.
+fn policy_body(definition: &str) -> Result<lakespace_sql::ast::CreatePolicy> {
+    use lakespace_sql::ast::{CreateBody, Statement};
+    let mut parsed = lakespace_sql::parse(definition)?;
+    match parsed.pop().map(|p| p.statement) {
+        Some(Statement::Create(create)) => match create.body {
+            CreateBody::RowAccessPolicy(body) | CreateBody::MaskingPolicy(body) => Ok(body),
+            _ => Err(not_a_policy()),
+        },
+        _ => Err(not_a_policy()),
+    }
+}
+
+fn not_a_policy() -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::Internal,
+        "a policy change carries no policy statement",
+    )
+}
+
+/// `t` with any `VARCHAR` length left out: a mask on `VARCHAR` applies to
+/// every `VARCHAR(n)` column.
+fn any_length(t: &lakespace_sql::types::LakeSpaceType) -> lakespace_sql::types::LakeSpaceType {
+    match t {
+        lakespace_sql::types::LakeSpaceType::Varchar(_) => {
+            lakespace_sql::types::LakeSpaceType::Varchar(None)
+        }
+        other => other.clone(),
     }
 }
 
@@ -1591,6 +1861,83 @@ pub(crate) mod tests {
         }
     }
 
+    /// The store's roles: `analyst` inherits `reader`, `bo` holds
+    /// `analyst`.
+    struct Roles;
+
+    #[async_trait]
+    impl PrivilegeWriter for Roles {
+        async fn change(
+            &self,
+            _: bool,
+            _: bool,
+            _: &[String],
+            _: &StoreTarget,
+            _: &str,
+            _: &Actor,
+        ) -> Result<()> {
+            unreachable!()
+        }
+
+        async fn read(&self) -> Result<StoredPrivileges> {
+            Ok(StoredPrivileges::default())
+        }
+
+        async fn listed_roles(&self, user: &str) -> Result<(Vec<RoleRow>, Vec<String>)> {
+            let row = |name: &str, built_in: bool, inherits: &[&str]| RoleRow {
+                name: name.into(),
+                comment: (name == "analyst").then(|| "Reads sales".into()),
+                built_in,
+                inherits: inherits.iter().map(|r| (*r).to_owned()).collect(),
+            };
+            let held = if user == "bo" {
+                vec!["analyst".into()]
+            } else {
+                vec![]
+            };
+            Ok((
+                vec![
+                    row("accountadmin", true, &[]),
+                    row("analyst", false, &["reader"]),
+                    row("auditor", false, &[]),
+                    row("reader", false, &[]),
+                ],
+                held,
+            ))
+        }
+    }
+
+    /// `SHOW ROLES`: an administrator role sees every role; anyone else the
+    /// roles they hold and their active role, with what these inherit.
+    #[tokio::test]
+    async fn show_roles_follows_the_app_role_list() {
+        let grants = StoreGrants::new(Arc::new(Catalog), MAX_AGE).with_writer(Arc::new(Roles));
+        let names = |rows: Vec<RoleRow>| rows.into_iter().map(|r| r.name).collect::<Vec<_>>();
+        let as_ = |user: &str, role: &str| Actor {
+            user: user.into(),
+            role: role.into(),
+        };
+        let all = grants.roles(&as_("ana", "SECURITYADMIN")).await.unwrap();
+        assert_eq!(
+            names(all.clone()),
+            ["accountadmin", "analyst", "auditor", "reader"]
+        );
+        assert_eq!(all[1].comment.as_deref(), Some("Reads sales"));
+        assert!(all[0].built_in);
+        assert_eq!(
+            names(grants.roles(&as_("bo", "analyst")).await.unwrap()),
+            ["analyst", "reader"]
+        );
+        assert_eq!(
+            names(grants.roles(&as_("cy", "auditor")).await.unwrap()),
+            ["auditor"]
+        );
+        // Without the store's writer there is nothing to read.
+        let none = StoreGrants::new(Arc::new(Catalog), MAX_AGE);
+        let e = none.roles(&as_("ana", "securityadmin")).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    }
+
     /// A change on one object is recorded by its live object ID, a grant by
     /// name as written; the snapshot is read again at once. An object the
     /// catalog does not have is refused before the store is asked.
@@ -1868,6 +2215,74 @@ pub(crate) mod tests {
                 .code,
             ErrorCode::PermissionDenied
         );
+    }
+
+    /// `lake.sales.orders` with `region VARCHAR(16)`, `email VARCHAR` and
+    /// `amount INT`.
+    struct Typed;
+
+    #[async_trait]
+    impl PolicySchemas for Typed {
+        async fn schema(&self, table: &TableName) -> Result<Option<SchemaRef>> {
+            use datafusion::arrow::datatypes::{DataType, Field, Schema};
+            let region = Field::new("region", DataType::Utf8, true).with_metadata(
+                std::collections::HashMap::from([(
+                    "lakespace.varchar-length".to_owned(),
+                    "16".to_owned(),
+                )]),
+            );
+            Ok((table.2 == "orders").then(|| {
+                Arc::new(Schema::new(vec![
+                    region,
+                    Field::new("email", DataType::Utf8, true),
+                    Field::new("amount", DataType::Int32, true),
+                ]))
+            }))
+        }
+    }
+
+    /// Before a policy change is written: a branch naming a role the store
+    /// does not have, and a mask on a column of another type than its
+    /// argument, are refused; a `VARCHAR` mask fits a `VARCHAR(n)` column.
+    /// A snapshot not read yet answers no role question.
+    #[tokio::test]
+    async fn policy_changes_no_read_could_honour_are_refused_before_writing() {
+        let create = |role: &str| PolicyChange::Create {
+            name: "lake.sales.m".into(),
+            masking: true,
+            definition: format!(
+                "CREATE MASKING POLICY \"lake\".\"sales\".\"m\" ON (v VARCHAR) \
+                 AS CASE WHEN CURRENT_ROLE() IN (reader, {role}) THEN v ELSE NULL END"
+            ),
+            if_not_exists: false,
+        };
+        let attach = |column: &str| PolicyChange::Attach {
+            table: lakespace_sql::plan::policy::PolicyTable {
+                database: "lake".into(),
+                schema: "sales".into(),
+                table: "orders".into(),
+            },
+            column: Some(column.into()),
+            name: "lake.sales.email".into(),
+            bound: vec![column.into()],
+        };
+        let unread = StoreGrants::new(Arc::new(NoObjects), MAX_AGE).with_schemas(Arc::new(Typed));
+        let stale = unread.check_policy(&create("analyst")).await.unwrap_err();
+        assert_eq!(stale.code, ErrorCode::StorageUnavailable);
+
+        let grants = StoreGrants::new(Arc::new(NoObjects), MAX_AGE).with_schemas(Arc::new(Typed));
+        grants.replace(with_policies());
+        grants.check_policy(&create("Analyst")).await.unwrap();
+        let missing = grants.check_policy(&create("ghost")).await.unwrap_err();
+        assert_eq!(missing.code, ErrorCode::ObjectNotFound);
+        assert!(missing.message.contains("ghost"), "{missing:?}");
+
+        grants.check_policy(&attach("email")).await.unwrap();
+        grants.check_policy(&attach("region")).await.unwrap();
+        let mismatch = grants.check_policy(&attach("amount")).await.unwrap_err();
+        assert_eq!(mismatch.code, ErrorCode::TypeMismatch, "{mismatch:?}");
+        // A column the snapshot cannot see is left to the store.
+        grants.check_policy(&attach("nope")).await.unwrap();
     }
 
     /// An object catalog with no objects.

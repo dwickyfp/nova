@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUp, CircleCheck, CircleX, LoaderCircle, Send } from 'lucide-react'
@@ -170,17 +171,13 @@ export function useAgentTestChat(agentId: string, trial?: TrialInstructions | nu
   return { turns, ask, reset, busy, loading: history.isLoading }
 }
 
-function seconds(ms: number) {
-  const s = ms / 1000
-  return s < 10 ? `${Math.round(s * 10) / 10} s` : `${Math.round(s)} s`
-}
 
 /** "Checked 2 queries · 4 s", or what is still running. */
 export function turnSummary(turn: TestTurn) {
   const done = turn.tools.filter((tool) => tool.status === 'done')
   const ms = turn.tools.reduce((sum, tool) => sum + (tool.durationMs ?? 0), 0)
   const n = done.length
-  return `Checked ${n} quer${n === 1 ? 'y' : 'ies'}${ms ? ` · ${seconds(ms).replace('.0 s', ' s')}` : ''}`
+  return `Checked ${n} quer${n === 1 ? 'y' : 'ies'}${ms ? ` · ${formatDuration(ms)}` : ''}`
 }
 
 export function QuestionBubble({ children }: { children: React.ReactNode }) {

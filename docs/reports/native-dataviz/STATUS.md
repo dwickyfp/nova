@@ -1,6 +1,8 @@
 # Native Dataviz delivery record
 
-Status: **in progress; not production ready; no cutover**. Release QA round 9 (2026-11-18): 233 of 254 pass, 18 out of scope, 3 blocked on dedicated performance hardware, none open.
+Status on 2026-12-11: native Dataviz is on `main` (the Studio Dataviz tab and role-scoped dashboards); the release records below are kept as written. Open: performance on dedicated hardware (PERF-001/002), the WP15 row-filter evidence rerun on the policy store (it ran under Ranger, removed in W5), and dashboard deletion from the UI (QA D7). WP14 (conversion from Superset) is closed as superseded: Superset was removed on 2026-11-16, so nothing is left to convert ([decisions](../../roadmap/DECISIONS_2026-12-11.md)).
+
+Status at round 9: **in progress; not production ready; no cutover**. Release QA round 9 (2026-11-18): 233 of 254 pass, 18 out of scope, 3 blocked on dedicated performance hardware, none open.
 Branch: `feat/dataviz-native`.
 Baseline: `1ee12694e0ecb6ecfd8135965943be08f5195967`.
 

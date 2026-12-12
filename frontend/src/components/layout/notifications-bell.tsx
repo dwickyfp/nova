@@ -5,6 +5,7 @@ import {
   AtSign,
   Bell,
   CircleX,
+  Gauge,
   HardDrive,
   MessageSquare,
   RefreshCw,
@@ -20,8 +21,9 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { phoneTapIconClass } from './phone-header'
+import { isAdministrationRole } from './sidebar-layout'
 
-export type NotificationKind = 'task' | 'share' | 'health' | 'access' | 'astro' | 'mention'
+export type NotificationKind = 'task' | 'share' | 'health' | 'access' | 'astro' | 'mention' | 'autopilot'
 export type Notification = {
   id: string
   kind: NotificationKind
@@ -52,6 +54,7 @@ const KIND: Record<NotificationKind, { icon: LucideIcon; tile: string }> = {
   access: { icon: UserCog, tile: 'bg-tile-green-bg text-tile-green' },
   astro: { icon: MessageSquare, tile: 'bg-tile-slate-bg text-tile-slate' },
   mention: { icon: AtSign, tile: 'bg-tile-lake-bg text-tile-lake' },
+  autopilot: { icon: Gauge, tile: 'bg-tile-teal-bg text-tile-teal' },
 }
 
 const SHOWN = 5
@@ -98,6 +101,8 @@ function NotificationList({ onClose }: { onClose: () => void }) {
   const client = useQueryClient()
   const navigate = useNavigate()
   const epoch = useAuthStore((state) => state.securityEpoch)
+  // Autopilot opens only for roles that may read it; the item itself says what to change.
+  const monitor = isAdministrationRole(useAuthStore((state) => state.auth.user?.activeRole))
   const feed = useFeed()
   const [filter, setFilter] = useState<Filter>('all')
   const [all, setAll] = useState(false)
@@ -163,6 +168,24 @@ function NotificationList({ onClose }: { onClose: () => void }) {
               >
                 <RefreshCw aria-hidden='true' />
                 Retry
+              </button>
+            </div>
+          ) : null}
+          {item.kind === 'autopilot' && item.target_id && monitor ? (
+            <div className='relative z-10 flex items-center gap-1.5 pt-1'>
+              <button
+                type='button'
+                onClick={() => {
+                  open(item)
+                  onClose()
+                  void navigate({
+                    to: '/monitoring/queries',
+                    search: { tab: 'autopilot', suggestion: item.target_id! },
+                  })
+                }}
+                className={cn('flex h-[22px] items-center rounded-lg border border-input bg-surface px-2 type-caption-medium text-foreground hover:bg-subtle', focusRing)}
+              >
+                View suggestion
               </button>
             </div>
           ) : null}

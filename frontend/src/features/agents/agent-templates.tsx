@@ -152,7 +152,7 @@ export function AgentTemplatesDialog({
         <div
           role='radiogroup'
           aria-label='Templates'
-          className='grid max-h-[234px] grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-[repeat(3,230px)]'
+          className='grid max-h-[238px] grid-cols-1 gap-2.5 overflow-x-hidden overflow-y-auto p-0.5 sm:grid-cols-3'
         >
           {shown.map((t) => {
             const on = t.name === chosen
@@ -166,7 +166,7 @@ export function AgentTemplatesDialog({
                 onDoubleClick={() => onUse(t)}
                 className={cn(
                   'flex h-[112px] flex-col gap-2 rounded-xl border px-3.5 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  on ? 'border-[1.5px] border-lake bg-selected' : 'border-border bg-surface hover:bg-subtle'
+                  on ? 'border-lake bg-selected' : 'border-border bg-surface hover:bg-subtle'
                 )}
               >
                 <span className='flex items-center gap-2'>

@@ -62,7 +62,6 @@ from app.modules.task_orchestration.execution import (
     DelegateExecutor,
     NodeExecutionError,
     TaskSpec,
-    _dict_cursor,
     _redact,
 )
 
@@ -448,37 +447,13 @@ async def _bootstrap(
 
 
 async def _catalogs(identity: _Identity) -> list[dict[str, str]]:
-    """Catalogs lakespace attaches: the ones the run's role sees and that answer."""
-    if identity.connection is None:
-        from app.modules.notebooks.runtime.worker import visible_catalogs
+    """Catalogs lakespace attaches: LakeSpace's own, as a notebook runtime's.
 
-        return await visible_catalogs(identity.session)
-    from app.modules.notebooks.runtime.worker import CATALOG_CHECK_SECONDS, MAX_ATTACHED_CATALOGS
+    The engine has no ``SHOW CATALOGS``, so nothing is asked (QA D14).
+    """
+    from app.modules.notebooks.runtime.worker import visible_catalogs
 
-    catalogs: list[dict[str, str]] = [{"name": "default_catalog", "type": "Internal"}]
-    try:
-        async with _dict_cursor(identity.connection) as cur:
-            await cur.execute("SHOW CATALOGS")
-            rows = await cur.fetchall() or []
-            for row in rows:
-                values = list(row.values()) if isinstance(row, dict) else list(row)
-                name = str(values[0]) if values else ""
-                if not name or name == "default_catalog":
-                    continue
-                item = {"name": name, "type": str(values[1]) if len(values) > 1 else ""}
-                try:
-                    escaped = name.replace("`", "``")
-                    await asyncio.wait_for(
-                        cur.execute(f"SHOW DATABASES FROM `{escaped}`"),
-                        timeout=CATALOG_CHECK_SECONDS,
-                    )
-                    await cur.fetchall()
-                except Exception as exc:  # noqa: BLE001 - listed with its error
-                    item["error"] = type(exc).__name__
-                catalogs.append(item)
-    except Exception:  # noqa: BLE001 - LakeSpace data still works without extra catalogs
-        logger.warning("Could not list catalogs for a Python task run", exc_info=True)
-    return catalogs[:MAX_ATTACHED_CATALOGS]
+    return await visible_catalogs(identity.session)
 
 
 async def _install(

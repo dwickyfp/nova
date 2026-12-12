@@ -92,6 +92,35 @@ its model, version, and database before using it.
 A prediction is an estimate. Check evaluation metrics and representative
 examples before using it to make decisions.
 
+## Share a model with a role
+
+A model belongs to the person who trained it. Only they can change its
+description or delete it. Other people can use it when their role is given
+the **USAGE** privilege on it. An administrator gives it on the
+[Roles](/docs/access-control/roles) page:
+
+1. Open the role and click **Add privilege**.
+2. Choose **Model** as the **Object type**.
+3. Choose the **Database**. Choose the **Schema**, or **Any schema** when
+   the model has none.
+4. Type the model's name, or its ID when two people have a model with the
+   same name there.
+5. Click **Add privilege**.
+
+To share every model in a schema or database, including models trained
+later, choose **All models** or **Future models** under **Applies to**.
+
+People working under that role, or under a role that contains it, can then:
+
+- see the model in **ML Models** and open its versions and metrics;
+- point one of their own aliases at a version of it on **Aliases**, and
+  predict with that alias on **Predict**.
+
+Only the role they are working under counts. A user with the
+**ACCOUNTADMIN** role sees every model, so they can share it, but needs
+**USAGE** like anyone else to predict with it. When the privilege is taken
+away, the next prediction is refused.
+
 ## Limits and errors
 
 - An alias must refer to a model version in the same database scope.
@@ -99,5 +128,12 @@ examples before using it to make decisions.
 - Prediction inputs must include the features used in training.
 - Deleting a model or alias can break workflows that use it. Remove only
   resources you no longer need.
+- **Model not found** also appears for a model your active role cannot use.
+- **The active role has no USAGE on this model** means you can see the model
+  but your role has not been given the privilege to predict with it.
+- **Only the model's owner can change or delete it**: ask the person who
+  trained it.
+- **Model access could not be checked; try again**: LakeSpace could not
+  confirm your role's privileges, so it refused rather than guess.
 
 The Best score card compares the model’s score with its preceding completed version when both report the same metric. In the version drawer, models trained from a Feature Group show the source view versions you can still access and the latest label date recorded when the training set was created.

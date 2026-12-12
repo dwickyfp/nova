@@ -274,25 +274,25 @@ configured without write credentials.
 
 | ID | Phase | Case |
 |---|---|---|
-| NSQL-GOV-001 | v1 | `GRANT SELECT ON TABLE` creates the Ranger policy item; access works for that role only |
-| NSQL-GOV-002 | v1 | `GRANT ... ON ALL TABLES IN SCHEMA` and `ON FUTURE TABLES` both cover existing and new tables |
-| NSQL-GOV-003 | v1 | `REVOKE` removes access on the next statement |
-| NSQL-GOV-004 | v1 | `GRANT ROLE` to a role and to a user |
-| NSQL-GOV-005 | v1 | `GRANT OWNERSHIP` with `KEEP` and `DROP CURRENT GRANTS` |
+| NSQL-GOV-001 | v1 | `GRANT SELECT ON TABLE` records the privilege in the policy store on the table's object ID; that role reads the table and a role without the grant is refused |
+| NSQL-GOV-002 | v1 | `GRANT ... ON ALL TABLES IN SCHEMA` and `ON FUTURE TABLES` are recorded in the policy store by name; both cover existing and new tables |
+| NSQL-GOV-003 | v1 | `REVOKE` removes the privilege from the policy store; the next statement is refused |
+| NSQL-GOV-004 | v1 | `GRANT ROLE` to a role and to a user records the grant in the policy store (the role hierarchy, the user's roles); the grantee holds that role's privileges on the next statement |
+| NSQL-GOV-005 | v1 | `GRANT OWNERSHIP` moves the owner in the policy store; `KEEP CURRENT GRANTS` keeps the object's grants and `DROP CURRENT GRANTS` removes them in the same store transaction |
 | NSQL-GOV-006 | v1 | Every change to `ACCOUNTADMIN` (drop, alter, rename, revoke) is refused and audited |
 | NSQL-GOV-007 | v1 | A privilege that does not apply to the kind is rejected |
 | NSQL-GOV-008 | v1 | A password in SQL text is a syntax error; `RESET PASSWORD` returns no secret |
-| NSQL-GOV-009 | v1 | Refusals produce redacted audit events |
-| NSQL-POL-001 | v1.x | A row access policy compiles to one Ranger row-filter item per branch |
+| NSQL-GOV-009 | v1 | Refusals produce redacted audit events: no password, token or statement value |
+| NSQL-POL-001 | v1.x | A row access policy is stored in the policy store as its `CREATE` with every branch, and attached to its table with the columns it reads |
 | NSQL-POL-002 | v1.x | Rows returned under each role match the policy branches |
 | NSQL-POL-003 | v1.x | `ELSE` applies to unnamed roles |
 | NSQL-POL-004 | v1.x | A role named in two branches is rejected |
 | NSQL-POL-005 | v1.x | A body that is not a `CASE` on `CURRENT_ROLE()` is `LAKESPACE_FEATURE_UNSUPPORTED` |
 | NSQL-POL-006 | v1.x | Subqueries, UDFs, `CURRENT_USER()` and `IS_ROLE_IN_SESSION` in a branch are rejected |
-| NSQL-POL-007 | v1.x | Masking branches map to `MASK_NONE`, `MASK_NULL`, `MASK`, `MASK_HASH`, `MASK_DATE_SHOW_YEAR` and `CUSTOM` |
-| NSQL-POL-008 | v1.x | Masked values under the patched FE equal the policy's expected output per role |
-| NSQL-POL-009 | v1.x | Attaching a mask to a column of another type is rejected |
-| NSQL-POL-010 | v1.x | A missing role in a policy is `LAKESPACE_OBJECT_NOT_FOUND` at `CREATE` |
+| NSQL-POL-007 | v1.x | A masking branch may be the argument itself, `NULL`, a constant, `MASK_SHAPE`, `MASK_HASH`, `MASK_YEAR` or another expression of the argument |
+| NSQL-POL-008 | v1.x | Masked values equal the policy's expected output per role |
+| NSQL-POL-009 | v1.x | Attaching a mask to a column of another type than its argument is `LAKESPACE_TYPE_MISMATCH`, and nothing is attached |
+| NSQL-POL-010 | v1.x | A role a branch names that the policy store does not have is `LAKESPACE_OBJECT_NOT_FOUND` at `CREATE`, and nothing is stored |
 | NSQL-POL-011 | v1 | `CREATE TAG` and the `TAGS` property are rejected before P2 |
 
 ## MNT: maintenance

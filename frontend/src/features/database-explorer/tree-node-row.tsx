@@ -186,7 +186,7 @@ export function TreeNodeRow({
               <ChevronRight
                 aria-hidden='true'
                 className={cn(
-                  'size-3 shrink-0 text-muted-foreground transition-transform duration-200',
+                  'size-3 shrink-0 text-muted-foreground',
                   isExpanded && 'rotate-90',
                 )}
               />
@@ -198,7 +198,7 @@ export function TreeNodeRow({
               {figure}
             </button>
           </CollapsibleTrigger>
-          <CollapsibleContent className='CollapsibleContent'>
+          <CollapsibleContent>
             <ul className='mt-px flex flex-col gap-px'>
               {node.children?.map((child) => (
                 <TreeNodeRow

@@ -2,9 +2,9 @@
 
 * **Most queried tables** count the statements of the caller's statement audit
   (their own, or every statement for an administration role; see
-  :mod:`.usage`) that name a relation of the catalog fully qualified
-  (``catalog.schema.table``). Only relations the caller's own session lists are
-  ranked, so the card never names one they could not open.
+  :mod:`.usage`) that ran and name a relation of the catalog, counted exactly as
+  the schema page counts them. Only relations the caller's own session lists
+  are ranked, so the card never names one they could not open.
 * **Access** lists the roles that enabled Data Access rules (the policy store) grant
   privileges on the catalog, a schema of it, or a table in it. A security
   administration role sees every role; anyone else only their own.
@@ -13,18 +13,15 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel
 
 from app.common import roles
-from app.common.metadata_audit import AuditReader, audit_filter
-from app.core.metadata_scope import actor_for, metadata_transaction
 
 from .schemas import AccessGrant, RankedItem, TableAccessResponse
-from .usage import MAX_EVENTS, scope_of
+from .usage import count_statements, scope_of, statements_naming
 
 _IDENT = r"`?([A-Za-z_][\w$]*)`?"
 
@@ -48,35 +45,27 @@ def catalog_references(sql: str, catalog: str) -> set[tuple[str, str]]:
     return {(match.group(1), match.group(2)) for match in pattern.finditer(sql)}
 
 
-async def _statements(user: dict, catalog: str, since: datetime) -> list[dict]:
-    async with metadata_transaction(actor_for(user), read_only=True) as scope:
-        return await AuditReader(scope.connection).events(
-            audit_filter(event_type="query", since=since, sql_contains_any=(catalog,),
-                         sql_present=True),
-            ("event_time", "user_name", "sql_text", "status"),
-            limit=MAX_EVENTS,
-        )
+async def _statements(
+    user: dict, catalog: str, visible: dict[str, set[str]], since: datetime
+) -> list[dict]:
+    """Statements that may name a relation of ``catalog`` the caller lists."""
+    del catalog  # the relation names select the statements; rank() resolves them
+    return await statements_naming(
+        user, {name for names in visible.values() for name in names}, since
+    )
 
 
 def rank(
     rows: list[dict], catalog: str, visible: dict[str, set[str]], top: int = 5
 ) -> list[RankedItem]:
-    """Statements per relation the caller lists; each statement counts once per relation."""
-    lookup = {
-        (schema.casefold(), name.casefold()): (schema, name)
-        for schema, names in visible.items()
-        for name in names
-    }
-    counts: Counter[tuple[str, str]] = Counter()
-    for row in rows:
-        if str(row.get("status") or "").upper() == "ERROR":
-            continue
-        named = {
-            lookup.get((schema.casefold(), name.casefold()))
-            for schema, name in catalog_references(str(row.get("sql_text") or ""), catalog)
-        }
-        for key in named - {None}:
-            counts[key] += 1  # type: ignore[index]
+    """Statements per relation the caller lists; each statement counts once per relation.
+
+    Counted as the schema and table pages count (:func:`.usage.count_statements`),
+    so the catalog's figure for a table is the schema page's figure.
+    """
+    counts, _ = count_statements(
+        rows, catalog, [(schema, name) for schema, names in visible.items() for name in names]
+    )
     return [
         RankedItem(label=f"{schema}.{name}", count=count)
         for (schema, name), count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[
@@ -112,7 +101,7 @@ async def catalog_insights(
 ) -> CatalogInsightsResponse:
     """Most queried relations of ``catalog``; ``visible`` is what the caller lists."""
     since = (now or datetime.now(UTC)) - timedelta(days=days)
-    rows = await _statements(user, catalog, since)
+    rows = await _statements(user, catalog, visible, since)
     return CatalogInsightsResponse(days=days, scope=scope_of(user),
                                    most_queried=rank(rows, catalog, visible))
 

@@ -3,6 +3,7 @@ import { cleanup, render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import '@/styles/index.css'
+import { useAuthStore } from '@/stores/auth-store'
 import { NotificationsBell, notificationsApi, type Notification } from './notifications-bell'
 
 const navigate = vi.fn()
@@ -111,4 +112,29 @@ it('shows only mentions under Mentions, and says so when there are none', async 
   await empty.getByRole('button', { name: 'Notifications' }).click()
   await empty.getByRole('radio', { name: 'Mentions' }).click()
   await expect.element(empty.getByText('No one has mentioned you yet.')).toBeVisible()
+})
+
+it('opens a suggestion an administrator sent, for a role that reads Autopilot', async () => {
+  await page.viewport(1440, 900)
+  const sent: Notification = {
+    id: 'autopilot:h1', kind: 'autopilot', title: 'admin sent you a suggestion: Change the query that reads sales.orders',
+    source: 'Autopilot', at: at(4), detail: 'it changes a query you run', read: false, target_id: 'cand-1',
+  }
+  vi.spyOn(notificationsApi, 'feed').mockResolvedValue({ items: [sent], unread: 1 })
+  vi.spyOn(notificationsApi, 'read').mockResolvedValue({ items: [{ ...sent, read: true }], unread: 0 })
+  useAuthStore.getState().auth.setUser({ username: 'priya', roles: ['OPS_ADMIN'], activeRole: 'OPS_ADMIN', securityContextVersion: 1 })
+  const screen = await mount()
+  await screen.getByRole('button', { name: 'Notifications' }).click()
+  await expect.element(screen.getByText(sent.title)).toBeVisible()
+  await expect.element(screen.getByText(/^Autopilot · \d\d:\d\d · it changes a query you run$/)).toBeVisible()
+  await screen.getByRole('button', { name: 'View suggestion' }).click()
+  expect(navigate).toHaveBeenCalledWith({ to: '/monitoring/queries', search: { tab: 'autopilot', suggestion: 'cand-1' } })
+  await cleanup()
+
+  // A role that cannot open Autopilot reads the item; nothing to open.
+  useAuthStore.getState().auth.setUser({ username: 'priya', roles: ['ANALYST'], activeRole: 'ANALYST', securityContextVersion: 1 })
+  const analyst = await mount()
+  await analyst.getByRole('button', { name: 'Notifications' }).click()
+  await expect.element(analyst.getByText(sent.title)).toBeVisible()
+  expect(analyst.getByRole('button', { name: 'View suggestion' }).all()).toHaveLength(0)
 })

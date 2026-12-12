@@ -45,6 +45,14 @@ async def get_current_user(
     session = await session_store.get(session_id)
     if not session or session.get("username") != subject:
         raise SessionExpiredError()
+    if not session.get("roles_confirmed", True):
+        # The user's roles changed since this session last read them: read
+        # them again before anything runs under the session's active role.
+        from app.modules.auth.session_roles import refresh_session
+
+        session = await refresh_session(session_id, session)
+        if session is None:
+            raise SessionExpiredError()
 
     # On StarRocks sessions store an encrypted engine password; on the gateway
     # engine they hold none (``session_password``). If the backend restarted

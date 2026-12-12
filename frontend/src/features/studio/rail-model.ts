@@ -1,3 +1,4 @@
+import { formatDuration } from "@/lib/format";
 import type { RailStep } from "./thought-turn";
 
 /** The row label for a provider's reasoning summary. */
@@ -23,12 +24,9 @@ export function recordedSpan(from?: string, to?: string): number | undefined {
   return Number.isFinite(span) && span >= 0 ? span : undefined;
 }
 
-/** `4.7s` under a minute, `1m 05s` above it. */
+/** `4.7 s` under a minute, `1m 05s` above it: the shared duration format. */
 export function formatSpan(ms: number): string {
-  const seconds = Math.max(0, ms) / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, "0")}s`;
+  return formatDuration(Math.max(0, ms));
 }
 
 /** How much of a reasoning summary the one-line preview shows. */

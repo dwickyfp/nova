@@ -70,7 +70,8 @@ export function SearchField({
         placeholder={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-[26px] ps-[27px]"
+        // SPEC "Search field": radius 7 on the shell border, like Artifacts, My files and Dashboards.
+        className="h-[26px] rounded-(--radius-nav) border-shell ps-[27px]"
       />
     </div>
   );

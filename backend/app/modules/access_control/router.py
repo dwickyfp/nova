@@ -111,7 +111,8 @@ async def revoke_role(role: str, username: str, user: CurrentUser, host: str = "
 @router.post("/data-access", status_code=201)
 async def grant_access(body: AccessPolicyRequest, user: CurrentUser):
     try:
-        policy = await access_control_service.grant_access(_security(user), **body.model_dump())
+        policy = await access_control_service.grant_access(
+            _security(user), role=body.role, accesses=body.accesses, **body.target())
     except AccessControlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"policy": policy, "provider": "LakeSpace", "status": policy["status"]}
@@ -125,10 +126,8 @@ async def put_data_scope(body: DataScopeRequest, user: CurrentUser):
             _security(user),
             principal=body.principal,
             role=body.role,
-            catalog=body.catalog,
-            database=body.database,
-            table=body.table,
             bindings=bindings,
+            **body.target(),
         )
     except AccessControlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -161,7 +160,10 @@ async def preview_rows(body: PreviewRowsRequest, user: CurrentUser, response: Re
     _require_security_admin(user)
     response.headers["Cache-Control"] = "no-store"
     try:
-        return {"preview": await live_rows(user, **body.model_dump())}
+        return {"preview": await live_rows(
+            user, body.principal, body.role, body.database, body.table,
+            schema=body.schema_name, include_count=body.include_count,
+            condition=body.condition)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid preview condition") from exc
 
@@ -171,8 +173,8 @@ async def add_row_condition(body: NamedRowConditionRequest, user: CurrentUser):
     _require_security_admin(user)
     try:
         policy = await access_control_service.add_row_condition(
-            _security(user), **body.model_dump()
-        )
+            _security(user), name=body.name, role=body.role, condition=body.condition,
+            **body.target())
     except AccessControlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"policy": policy, "status": policy["status"]}

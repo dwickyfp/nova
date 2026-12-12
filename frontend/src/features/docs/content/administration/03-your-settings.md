@@ -48,11 +48,15 @@ You can also click your name at the bottom of the sidebar and point at
 3. Type your **Current password**, then the **New password** twice, in **New
    password** and **Confirm new password**. The checks under the fields turn
    green when the new password follows the rule **Use 12 to 1024 characters, including a number** and both new passwords match.
+   You can't reuse any of your last three passwords, including the one you
+   use now.
 4. Click **Change password**. LakeSpace signs you out; sign in again with the
    new password.
 
 If the current password is wrong, the window says *Current password is
-incorrect* and nothing changes.
+incorrect* and nothing changes. If the new password is one of your last
+three, the window says *Choose a password that is not one of the last three
+for this account*. Pick a different one.
 
 LakeSpace also asks you to set a new password when your administrator requires it. See
 [Sign in and choose your role](/docs/getting-started/sign-in-and-roles#set-a-new-password-when-lakespace-asks).
@@ -61,7 +65,7 @@ If you forgot your password, ask an administrator to reset it. See
 
 ## Sign out other Console sessions
 
-Under **Profile** > **Security**, **Signed-in sessions** lists your Console sign-ins and marks **This device**. Choose **Sign out** next to a session, or **Sign out of other sessions** to review the other devices together. Confirm to remove their saved sessions and stop their running Console queries. You stay signed in here. Direct SQL connections such as DBeaver must be closed in the SQL client until the gateway cutover.
+Under **Profile** > **Security**, **Signed-in sessions** lists your Console sign-ins and marks **This device**. Choose **Sign out** next to a session, or **Sign out of other sessions** to review the other devices together. Confirm to remove their saved sessions and stop their running Console queries. You stay signed in here. Close direct SQL connections, such as DBeaver, in the SQL client.
 
 ## See your account and connection details
 

@@ -585,7 +585,7 @@ describe("LakeSpace Intelligence", () => {
     await inspector.getByRole("tab", { name: "Preview" }).click();
     await expect.element(inspector.getByText("$4.81M")).toBeVisible();
     await expect.element(inspector.getByText("$0.40M")).toBeVisible();
-    await expect.element(inspector.getByText(/2 rows · 0.4 s/)).toBeVisible();
+    await expect.element(inspector.getByText(/2 rows · 400 ms/)).toBeVisible();
     expect(mocks.post).toHaveBeenCalledWith("/semantic-views/sv1/query", expect.objectContaining({
       metrics: ["net_revenue"], dimensions: ["region"], time: { range: "previous_quarter" }, version: 2 }), expect.anything());
     await inspector.getByRole("tab", { name: "Lineage" }).click();

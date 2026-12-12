@@ -23,6 +23,7 @@ use tonic::transport::Channel;
 
 mod changes;
 mod ctas;
+mod distributed;
 mod dynamic_incremental_policy;
 mod internal_databases;
 mod joined_change;
@@ -4939,9 +4940,10 @@ mod iceberg_stack {
                  "default_role": "builder", "roles": ["builder"]}
             ],
             "roles": [
-                {"name": "analyst", "grants": [north(&src), north(&dst)],
+                {"name": "analyst", "grants": [north(&src), north(&dst), {"table": balances}, {"table": delta}],
                  "privileges": [{"privilege": "insert", "on": dst},
-                                {"privilege": "delete", "on": dst}]},
+                                {"privilege": "delete", "on": dst},
+                                {"privilege": "insert", "on": balances}]},
                 {"name": "masked_merger", "grants": [{"table": src, "masks": {"id": "9"}}, {"table": dst}, {"table": published}],
                  "privileges": [{"privilege": "update", "on": dst},
                                 {"kind": "dynamic_table", "privilege": "select", "on": published}]},
@@ -5353,6 +5355,7 @@ mod iceberg_stack {
 
         verify_restored_query_history(&mut cy, &stack, &c, &src, &history, &restored).await;
         conditional_merge_clauses(&mut cy, &balances, &delta).await;
+        merge_all_by_name(&mut cy, &mut alice, &balances, &delta).await;
 
         child.kill().ok();
         child.wait().ok();
@@ -5410,6 +5413,79 @@ mod iceberg_stack {
         );
         for table in [balances, delta] {
             query(client, &format!("drop table {table}")).await.unwrap();
+        }
+    }
+    /// NSQL-DML-010: `UPDATE ALL BY NAME` and `INSERT ALL BY NAME` bind the
+    /// source's columns to the target's by name, whatever their order. The
+    /// update keeps the column the source does not name; the insert gives it
+    /// its write default. A source column without a target column, and a
+    /// caller without UPDATE, are refused before anything is written.
+    async fn merge_all_by_name(
+        builder: &mut FlightSqlServiceClient<Channel>,
+        inserter: &mut FlightSqlServiceClient<Channel>,
+        balances: &str,
+        delta: &str,
+    ) {
+        inserter
+            .execute_update("use role analyst".into(), None)
+            .await
+            .unwrap();
+        for sql in [
+            format!("create table {balances} (k BIGINT, v INT)"),
+            format!("alter table {balances} add column unit INT DEFAULT 5"),
+            format!("insert into {balances} values (1, 10, 7), (2, 20, 8)"),
+            // The source's columns in another order than the target's.
+            format!("create table {delta} (v INT, k BIGINT)"),
+            format!("insert into {delta} values (11, 1), (30, 3)"),
+        ] {
+            query(builder, &sql).await.unwrap();
+        }
+        let all = format!("select k, v, unit from {balances} order by k");
+        let before = ["1|10|7", "2|20|8"];
+        assert_eq!(query(builder, &all).await.unwrap(), before);
+        let by_name = |source: &str| {
+            format!(
+                "merge into {balances} t using {source} s on t.k = s.k \
+                 when matched then update all by name \
+                 when not matched then insert all by name"
+            )
+        };
+        let (snapshot, _) = recorded(builder, &format!("select count(*) from {balances}")).await;
+        // A source column without a target column writes nothing.
+        let wider = by_name(&format!("(select v, k, v as extra from {delta})"));
+        assert_eq!(
+            lakespace_code(builder, &wider).await,
+            "LAKESPACE_COLUMN_NOT_FOUND"
+        );
+        // The inserter may insert but not update: refused before dispatch.
+        assert_eq!(
+            lakespace_code(inserter, &by_name(delta)).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        assert_eq!(query(builder, &all).await.unwrap(), before);
+        let at =
+            |id: &str| format!("select k, v, unit from {balances} at (query => '{id}') order by k");
+        assert_eq!(query(builder, &at(&snapshot)).await.unwrap(), before);
+
+        let (merged, _) = recorded(builder, &by_name(delta)).await;
+        let after = ["1|11|7", "2|20|8", "3|30|5"];
+        assert_eq!(query(builder, &at(&merged)).await.unwrap(), after);
+        assert_eq!(query(builder, &all).await.unwrap(), after);
+
+        // INSERT ALL BY NAME needs INSERT only.
+        let insert_only = format!(
+            "merge into {balances} t using (select cast(40 as int) as v, cast(4 as bigint) as k) s \
+             on t.k = s.k when not matched then insert all by name"
+        );
+        assert_eq!(query(inserter, &insert_only).await.unwrap(), ["1"]);
+        assert_eq!(
+            query(builder, &all).await.unwrap(),
+            ["1|11|7", "2|20|8", "3|30|5", "4|40|5"]
+        );
+        for table in [balances, delta] {
+            query(builder, &format!("drop table {table}"))
+                .await
+                .unwrap();
         }
     }
     async fn verify_restored_query_history(
@@ -7251,6 +7327,12 @@ fn http_get(address: &str, path: &str) -> (String, String) {
     (head.lines().next().unwrap().to_owned(), body.to_owned())
 }
 
+/// NSQL-GOV-009: refusals are audited and redacted. A refused sign-in and
+/// a statement the active role may not run each produce an audit record
+/// (`sign_in` `refused`; `statement` `error` with the principal, role and
+/// `LAKESPACE_PERMISSION_DENIED`), and no record carries a password, a token
+/// or a value the statement wrote: the statement only by its literal-free
+/// text.
 #[test]
 fn serves_metrics_on_loopback_and_audits_as_json() {
     let dir = dir();
@@ -7307,7 +7389,11 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
         let mut bob = FlightSqlServiceClient::new(channel.clone());
         bob.handshake("bob", "bob-pw").await.unwrap();
         assert_eq!(
-            query(&mut bob, "select count(*) from emp").await,
+            query(
+                &mut bob,
+                "select count(*) from emp where name = 'bob-secret'"
+            )
+            .await,
             Err(Code::PermissionDenied)
         );
         let mut eve = FlightSqlServiceClient::new(channel);
@@ -7385,7 +7471,14 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     assert!(!stderr.contains("alice-pw") && !stderr.contains("wrong"));
     assert!(!stderr.contains("Bearer"));
     assert_eq!(alices["statement_text"], "select name from emp");
-    assert_eq!(denied["statement_text"], "select count(*) from emp");
+    assert_eq!(
+        denied["statement_text"],
+        "select count(*) from emp where name = ?"
+    );
+    assert!(
+        !stderr.contains("bob-secret"),
+        "a refused statement's values"
+    );
     for record in records.iter().filter(|r| r["event"] == "statement") {
         if let Some(text) = record["statement_text"].as_str() {
             assert!(!text.contains('\'') && !text.contains("pw"), "{text}");

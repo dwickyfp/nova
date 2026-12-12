@@ -209,6 +209,7 @@ fn columns() -> Vec<InsertColumn> {
             data_type: DataType::Int64,
             nullable: false,
             has_default: false,
+            write_default: None,
             extension: Default::default(),
         },
         InsertColumn {
@@ -216,6 +217,7 @@ fn columns() -> Vec<InsertColumn> {
             data_type: DataType::Utf8View,
             nullable: true,
             has_default: false,
+            write_default: None,
             extension: Default::default(),
         },
     ]

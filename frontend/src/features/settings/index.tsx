@@ -1,4 +1,4 @@
-import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
+import { NEW_PASSWORD_RULE, PASSWORD_HISTORY_NOTE, validNewPassword } from "@/lib/new-password";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -101,7 +101,7 @@ function SecurityTab() {
     <div className="flex flex-col gap-3.5">
     <div className="flex w-full max-w-[640px] flex-col gap-3 rounded-xl border border-border bg-surface p-5 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <h2 className="type-body-medium text-foreground">Password</h2>
+        <h2 className="type-title-section text-foreground">Password</h2>
         <p className="type-caption text-muted-foreground">
           Checked by the database when you sign in.
         </p>
@@ -245,6 +245,7 @@ function ChangePasswordDialog({
                 </li>
               ))}
             </ul>
+            <p className="type-caption text-muted-foreground">{PASSWORD_HISTORY_NOTE}</p>
             {error ? (
               <p role="alert" className="type-caption text-status-danger">
                 {error}

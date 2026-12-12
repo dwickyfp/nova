@@ -12,7 +12,7 @@ import {
 } from '../components/lake-kit'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api-client'
-import { autopilot } from '../autopilot/api'
+import { autopilot, groupCounts } from '../autopilot/api'
 
 const MonitoringActiveQueries = lazy(() =>
   import('../active-queries').then((m) => ({ default: m.MonitoringActiveQueries })),
@@ -43,16 +43,19 @@ const TABS: { value: QueryTab; label: string }[] = [
 export function MonitoringQueries({
   tab,
   table,
+  suggestion,
   onTabChange,
   onTableClear,
 }: {
   tab: QueryTab
   /** database.table: History keeps the statements naming it. */
   table?: string
+  /** An Autopilot suggestion to open, e.g. from a notification. */
+  suggestion?: string
   onTabChange: (tab: QueryTab) => void
   onTableClear?: () => void
 }) {
-  // The tab counts (frame 51): queries running now and proposed improvements.
+  // The tab counts (frame 51): queries running now and open suggestions.
   // Running shares the Running now view's cache.
   const running = useQuery({
     queryKey: ['monitoring', 'active-queries'],
@@ -69,7 +72,9 @@ export function MonitoringQueries({
   const { setOpen } = useAssistant()
   const counts: Partial<Record<QueryTab, number>> = {
     running: Array.isArray(running.data) ? running.data.length : undefined,
-    autopilot: advice.data?.counts.opportunities,
+    autopilot: advice.data?.opportunity_states
+      ? groupCounts(advice.data.opportunity_states).open
+      : undefined,
   }
   return (
     <Tabs
@@ -81,7 +86,7 @@ export function MonitoringQueries({
         title='Queries'
         description='Running queries, history, cost and Autopilot advice.'
         actions={
-          <Button variant='outline' size='sm' onClick={() => setOpen(true)}>
+          <Button variant='outline' onClick={() => setOpen(true)}>
             <MessageSquare />
             Ask Astro
           </Button>
@@ -110,7 +115,7 @@ export function MonitoringQueries({
             <MonitoringQueryCost embedded />
           </TabsContent>
           <TabsContent value='autopilot' className='mt-0 min-w-0'>
-            <QueryAutopilot embedded />
+            <QueryAutopilot embedded suggestion={suggestion} />
           </TabsContent>
         </Suspense>
       </LakePage>

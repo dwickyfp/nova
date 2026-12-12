@@ -5,7 +5,6 @@ import { Activity, CircleX } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api-client'
 import { formatSeconds, truncate } from '@/lib/format'
-import { formatQueryDuration } from '../components/query-format'
 import { Button } from '@/components/ui/button'
 import { MonitoringHeader } from '../components/monitoring-header'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -302,7 +301,7 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
                     </StatusBadge>
                   </TableCell>
                   <TableCell className='text-right tabular-nums'>
-                    {formatSeconds(query.time ?? 0)}
+                    {runningFor(query.time)}
                   </TableCell>
                   <TableCell className='pe-2.5 text-right'>
                     <button
@@ -341,7 +340,7 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
           open
           onOpenChange={(open) => (open ? null : setExpandedRow(null))}
           queryId={selected.query_id ?? String(selected.id)}
-          eyebrow={`${stateOf(selected).label} · ${formatSeconds(selected.time ?? 0)}`}
+          eyebrow={`${stateOf(selected).label} · ${runningFor(selected.time)}`}
           tone={stateOf(selected).tone === 'warning' ? 'amber' : 'lake'}
           sql={selected.info}
           properties={[
@@ -376,7 +375,7 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
             title={killTarget ? `Stop ${killTarget.user}'s query?` : 'Stop query?'}
             description={
               killTarget
-                ? `Running${killTarget.db ? ` on ${killTarget.db}` : ''} for ${runningFor(killTarget.time ?? 0)}.`
+                ? `Running${killTarget.db ? ` on ${killTarget.db}` : ''} for ${runningFor(killTarget.time)}.`
                 : undefined
             }
           />
@@ -411,9 +410,9 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
   )
 }
 
-/** "42 s", then "2m 03s" (frame 51e). */
-function runningFor(seconds: number) {
-  return seconds < 60 ? `${Math.round(seconds)} s` : formatQueryDuration(seconds * 1000)
+/** "Under 1 s", "42 s", "2m 03s" (frame 51e): the server counts whole seconds. */
+function runningFor(seconds: number | null | undefined) {
+  return (seconds ?? 0) < 1 ? 'Under 1 s' : formatSeconds(seconds)
 }
 
 /** A statement that only reads, so stopping it leaves nothing to undo. */

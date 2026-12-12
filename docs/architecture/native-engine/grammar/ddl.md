@@ -102,8 +102,8 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   is `LAKESPACE_OBJECT_EXISTS` (a notice with `IF NOT EXISTS`). Without an
   `internal_catalog` it is `LAKESPACE_FEATURE_UNSUPPORTED` with a message
   that says so. `OR REPLACE` and properties are refused, and a new database
-  has no schema yet (NSQL-NAME-003, `public` in every new database, stays
-  pending). `DROP DATABASE` of a configured or internal database is
+  holds schema `public`, owned by the creating role (NSQL-NAME-003; if it
+  cannot be made the statement leaves a notice and `CREATE SCHEMA` adds it). `DROP DATABASE` of a configured or internal database is
   `LAKESPACE_FEATURE_UNSUPPORTED`; drop its schemas instead. `SHOW SCHEMAS`
   lists a recorded schema to a role that owns it or holds `USAGE` on it,
   even while it holds no table.

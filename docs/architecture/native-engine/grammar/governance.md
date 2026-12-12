@@ -3,9 +3,12 @@
 Target grammar from [ADR-002](../ADR-002-lakespace-sql-dialect.md). Notation and
 names are in [README.md](README.md).
 
-The root contract still applies to every statement here: StarRocks
-authenticates users until an approved replacement exists, Ranger is the only
-policy store and decision point, each session has exactly one active role,
+The root contract still applies to every statement here: the PostgreSQL
+user store authenticates users, the policy store in `lakespace_meta`
+([POLICY_STORE.md](../POLICY_STORE.md)) holds roles, privileges and row
+access and masking policies, and the gateway decides from it (Ranger and
+StarRocks were removed, owner decision 7 December 2026). Each session has
+exactly one active role,
 and `ACCOUNTADMIN` cannot be dropped, altered, renamed or have its privileges
 revoked. Every governed action and every refusal produces a redacted audit
 event.
@@ -73,11 +76,33 @@ show_effective_access ::= SHOW EFFECTIVE ACCESS TO ROLE role_name ON TABLE objec
   `LAKESPACE_INVALID_PROPERTY`.
 - `ROLE` is always written after `TO` and `FROM`; the grantee kind is never
   implied.
-- `ALL ... IN` and `FUTURE ... IN` compile to one Ranger policy with a
-  wildcard resource. Both therefore cover existing **and** future objects in
-  the scope. The documentation states this difference from per-object grants.
-- `GRANT` and `REVOKE` change Ranger policies through LakeSpace's access control
-  service; the result reports the Ranger policy revision.
+- `ALL ... IN` and `FUTURE ... IN` are recorded in the policy store by name
+  (scope `all` or `future`). Both therefore cover existing **and** future
+  objects in the scope. The documentation states this difference from
+  per-object grants, which are recorded on the object's ID.
+- `GRANT` and `REVOKE` change the policy store as the signed-in user and its
+  active role; the store decides who may, and the next statement sees the
+  change.
+- `GRANT ROLE r TO ROLE p` makes `p` inherit `r`'s privileges; `GRANT ROLE
+  r TO USER u` lets `u` use `r`. Only an administrator role
+  (`ACCOUNTADMIN`, `SECURITYADMIN`, `USER_ADMIN`, `SECURITY_ADMIN`) runs
+  them, as in the app's role administration. A grant that would make a role
+  inherit itself is `LAKESPACE_FEATURE_UNSUPPORTED`; an unknown role or user
+  is `LAKESPACE_OBJECT_NOT_FOUND`. The roles around `ACCOUNTADMIN` never
+  change in SQL (`GRANT ROLE accountadmin TO ROLE ...`, `GRANT ROLE ... TO
+  ROLE accountadmin` and their revokes), and `ACCOUNTADMIN` is never
+  revoked from a user: `LAKESPACE_PERMISSION_DENIED`, `protected role`.
+  Only `ACCOUNTADMIN` grants `ACCOUNTADMIN` to a user or changes the roles
+  of a user who holds it. Revoking a user's default role is
+  `LAKESPACE_DEPENDENT_OBJECTS`. Granting what is already granted, or
+  revoking what is not, changes nothing ([POLICY_STORE.md](../POLICY_STORE.md),
+  0136).
+- `GRANT OWNERSHIP` keeps the object's current grants unless `DROP CURRENT
+  GRANTS` is written, which removes every privilege granted on that object
+  in the same store transaction as the transfer. Grants recorded by name
+  (`ALL ... IN`, `FUTURE ... IN`) are not on the object and stay. A database
+  or account connection is not transferred yet
+  (`LAKESPACE_FEATURE_UNSUPPORTED`).
 - There is no `USE SECONDARY ROLES`; privileges never combine across roles in
   one statement.
 - An object's owner (the role holding `OWNERSHIP` on it, granted or recorded
@@ -123,11 +148,13 @@ detach_row_access ::= ALTER TABLE object_name DROP ROW ACCESS POLICY object_name
 ```
 
 Decision Q5: a policy body is one top-level `CASE` whose branches test only
-`CURRENT_ROLE()`. LakeSpace compiles it to Ranger and evaluates nothing itself.
+`CURRENT_ROLE()`. The policy store keeps the statement; the gateway's
+LakeSpace policy engine compiles each branch against the table and applies it
+in the planner.
 
-- Each `WHEN` branch becomes one Ranger row-filter item for the named roles,
-  with `filterExpr` set to the branch expression rewritten over the attached
-  columns. `TRUE` means no filter; `FALSE` means no rows.
+- Each `WHEN` branch is compiled to a row filter for the named roles: the
+  branch expression rewritten over the attached columns. `TRUE` means no
+  filter; `FALSE` means no rows.
 - `ELSE` applies to every role that no branch names.
 - A branch also applies to every role that inherits a role it names,
   directly or over several levels, so a role never reads more through
@@ -137,8 +164,8 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
   another expression of the argument, the argument itself), the earlier on a
   tie. ELSE applies when no branch names the active role or a role it
   inherits.
-- A role named in two branches is a compile error (the first-match order would
-  otherwise be hidden in Ranger).
+- A role named in two branches is a compile error (which branch applies
+  would otherwise depend silently on the branch order).
 - A branch expression may use the policy arguments, literals, comparison and
   boolean operators, `IN` lists, `IS NULL`, `BETWEEN`, `LIKE` and the
   deterministic scalar functions on the policy allowlist. It may not use
@@ -147,8 +174,9 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
 - Anything else, including `IS_ROLE_IN_SESSION`, mapping tables, nested `CASE`
   on roles or a body that is not a `CASE`, fails with
   `LAKESPACE_FEATURE_UNSUPPORTED` and a hint naming the allowed form.
-- Roles are identifiers, bound and checked at `CREATE`. A missing role is
-  `LAKESPACE_OBJECT_NOT_FOUND`.
+- Roles are identifiers, bound and checked at `CREATE` against the policy
+  store's roles. A missing role is `LAKESPACE_OBJECT_NOT_FOUND`, and nothing
+  is stored.
 - One row access policy per table.
 - A policy stays on the columns it was attached to. Applies to row access
   and masking policies:
@@ -194,20 +222,23 @@ attach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name SET MASKING POL
 detach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name UNSET MASKING POLICY
 ```
 
-The result type is the argument type. Each branch maps to one Ranger data mask
-item:
+The result type is the argument type. Each branch is one of these LakeSpace
+masking expressions, from the most to the least revealing:
 
-| Branch expression | Ranger `dataMaskType` |
+| Branch expression | The role reads |
 |---|---|
-| the argument itself | `MASK_NONE` |
-| `NULL` | `MASK_NULL` |
-| `MASK_SHAPE(arg)` | `MASK` |
-| `MASK_HASH(arg)` | `MASK_HASH` |
-| `MASK_YEAR(arg)` | `MASK_DATE_SHOW_YEAR` |
-| another expression over `arg` that passes the policy function allowlist | `CUSTOM` with `valueExpr` |
+| the argument itself | the value |
+| another expression over `arg` that passes the policy function allowlist | that expression's value |
+| `MASK_HASH(arg)` | the hex SHA-256 of the value's text ([ADR-002](../ADR-002-lakespace-sql-dialect.md)) |
+| `MASK_YEAR(arg)` | the first instant of the value's year |
+| `MASK_SHAPE(arg)` | the value with letters as `X`/`x` and digits as `0` |
+| a constant | the constant |
+| `NULL` | `NULL` |
 
 The same restrictions as row access policies apply. The column type must match
-the policy argument type exactly; there is no implicit cast.
+the policy argument type exactly; there is no implicit cast (a `VARCHAR`
+argument fits a `VARCHAR(n)` column). Attaching a mask to a column of another
+type is `LAKESPACE_TYPE_MISMATCH`, and nothing is attached.
 
 ## 5. Tags `[P2]`
 

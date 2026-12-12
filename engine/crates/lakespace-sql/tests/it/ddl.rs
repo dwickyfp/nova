@@ -31,7 +31,8 @@ use lakespace_sql::plan::maintenance::{
 };
 use lakespace_sql::plan::policy::{
     Actor, GrantLookup, GrantOn, GrantRow, OwnerLookup, PolicyChange, PolicyProvider, PolicyTable,
-    Privilege, PrivilegeChange, Securable, TablePolicy,
+    Privilege, PrivilegeChange, RoleChange, RoleDefined, RoleDefinition, RoleGrantee, RoleRow,
+    Securable, TablePolicy,
 };
 use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
 use lakespace_sql::types::LakeSpaceType;
@@ -1711,6 +1712,8 @@ fn ctas_fails_on_a_row_its_table_cannot_take() {
 struct ChangeRecorder {
     changes: Mutex<Vec<(PrivilegeChange, String, String)>>,
     policies: Mutex<Vec<(PolicyChange, String, String)>>,
+    roles: Mutex<Vec<(RoleChange, String, String)>>,
+    defined: Mutex<Vec<(RoleDefinition, String, String)>>,
 }
 
 #[async_trait]
@@ -1733,6 +1736,47 @@ impl GrantLookup for ChangeRecorder {
         Ok(())
     }
 
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        if actor.role == "refused" {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot grant or revoke roles",
+            ));
+        }
+        self.roles
+            .lock()
+            .unwrap()
+            .push((change.clone(), actor.user.clone(), actor.role.clone()));
+        Ok(())
+    }
+
+    /// `taken` exists, `held` is granted to a user, `gone` does not exist.
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        if actor.role == "refused" {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot create or drop roles",
+            ));
+        }
+        let outcome = match change {
+            RoleDefinition::Create { role, .. } if role == "taken" => RoleDefined::Exists,
+            RoleDefinition::Create { .. } => RoleDefined::Created,
+            RoleDefinition::Drop { role } if role == "gone" => RoleDefined::Missing,
+            RoleDefinition::Drop { role } if role == "held" => {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::DependentObjects,
+                    "the role is granted to a user",
+                ));
+            }
+            RoleDefinition::Drop { .. } => RoleDefined::Dropped,
+        };
+        self.defined
+            .lock()
+            .unwrap()
+            .push((change.clone(), actor.user.clone(), actor.role.clone()));
+        Ok(outcome)
+    }
+
     async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
         if actor.role == "refused" {
             return Err(LakeSpaceError::new(
@@ -1746,6 +1790,32 @@ impl GrantLookup for ChangeRecorder {
             actor.role.clone(),
         ));
         Ok(())
+    }
+
+    /// Unsorted, as a store might answer; `refused` may not list roles.
+    async fn roles(&self, actor: &Actor) -> Result<Vec<RoleRow>> {
+        if actor.role == "refused" {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot list roles",
+            ));
+        }
+        let row = |name: &str, comment: Option<&str>, built_in, inherits: &[&str]| RoleRow {
+            name: name.into(),
+            comment: comment.map(Into::into),
+            built_in,
+            inherits: inherits.iter().map(|r| (*r).to_owned()).collect(),
+        };
+        Ok(vec![
+            row("reader", None, false, &[]),
+            row(
+                "analyst",
+                Some("Reads sales"),
+                false,
+                &["auditor", "reader"],
+            ),
+            row("accountadmin", None, true, &[]),
+        ])
     }
 
     async fn grants_to(&self, role: &str, actor: &Actor) -> Result<Vec<GrantRow>> {
@@ -1776,6 +1846,69 @@ impl GrantLookup for ChangeRecorder {
             },
         ])
     }
+}
+
+/// `SHOW ROLES` lists the roles the store shows the signed-in user, sorted,
+/// with `LIKE` and `LIMIT`; the store's refusal is the statement's, and a
+/// session without the store refuses.
+#[test]
+fn show_roles_lists_the_policy_store_roles() {
+    let shown = |role: &str, sql: &str| -> Result<String> {
+        let policy: Arc<dyn PolicyProvider> = Arc::new(Recording(Arc::default()));
+        let (role, sql) = (role.to_owned(), sql.to_owned());
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let mut s = LakeSpaceSession::new();
+                s.set_policy_provider(policy);
+                s.set_user("ana");
+                s.set_role(&role);
+                rt.block_on(async {
+                    let batches = s.execute(&sql).await?;
+                    Ok(pretty_format_batches(&batches).unwrap().to_string())
+                })
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    let expected = "\
++--------------+-------------+----------+-----------------+
+| name         | comment     | built_in | inherits        |
++--------------+-------------+----------+-----------------+
+| accountadmin |             | true     |                 |
+| analyst      | Reads sales | false    | auditor, reader |
+| reader       |             | false    |                 |
++--------------+-------------+----------+-----------------+";
+    assert_eq!(shown("securityadmin", "show roles").unwrap(), expected);
+    let liked = shown("securityadmin", "show roles like 'ANAL%'").unwrap();
+    assert!(
+        liked.contains("analyst") && !liked.contains("| reader "),
+        "{liked}"
+    );
+    let limited = shown("securityadmin", "show roles limit 1").unwrap();
+    assert!(
+        limited.contains("accountadmin") && !limited.contains("analyst"),
+        "{limited}"
+    );
+    let e = shown("refused", "show roles").unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut s = LakeSpaceSession::new();
+    s.set_policy_provider(Arc::new(NoStore));
+    s.set_user("ana");
+    s.set_role("securityadmin");
+    let e = rt.block_on(s.execute("show roles")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    assert!(e.message.contains("policy store"), "{e}");
 }
 
 /// `SHOW GRANTS TO ROLE r` lists the store's rows for the folded role name,
@@ -1999,6 +2132,285 @@ fn grant_and_revoke_of_privileges_reach_the_policy_store() {
     .unwrap_err();
     assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e}");
     assert!(recorder.changes.lock().unwrap().is_empty());
+}
+
+/// NSQL-GOV-004 (the frontend and planner half; the store half is the
+/// gateway's `policy_store.rs`): `GRANT ROLE` and `REVOKE ROLE` reach the
+/// policy store as the signed-in user and its active role, with names folded
+/// as the session folds them. The hierarchy around `accountadmin`, and
+/// revoking `accountadmin` from a user, are refused before the store is
+/// asked; granting it to a user is the store's to decide. The store's
+/// refusal is the statement's, and a provider without the store refuses.
+#[test]
+fn grant_and_revoke_of_roles_reach_the_policy_store() {
+    let recorder = Arc::new(ChangeRecorder::default());
+    let with =
+        |grants: Arc<ChangeRecorder>| -> Arc<dyn PolicyProvider> { Arc::new(Recording(grants)) };
+    let role = |name: &str| RoleGrantee::Role(name.into());
+    let user = |name: &str| RoleGrantee::User(name.into());
+    let cases = [
+        (
+            "grant role Analyst to role heir",
+            true,
+            "analyst",
+            role("heir"),
+        ),
+        (
+            "grant role analyst to role \"Heir\"",
+            true,
+            "analyst",
+            role("Heir"),
+        ),
+        (
+            "revoke role analyst from role HEIR",
+            false,
+            "analyst",
+            role("heir"),
+        ),
+        (
+            "grant role analyst to user Bob",
+            true,
+            "analyst",
+            user("bob"),
+        ),
+        (
+            "grant role analyst to user \"Bob\"",
+            true,
+            "analyst",
+            user("Bob"),
+        ),
+        (
+            "revoke role analyst from user bob",
+            false,
+            "analyst",
+            user("bob"),
+        ),
+        (
+            "grant role accountadmin to user bob",
+            true,
+            "accountadmin",
+            user("bob"),
+        ),
+    ];
+    for (sql, grant, granted, grantee) in cases {
+        grant_as(with(recorder.clone()), "securityadmin", sql)
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let (change, by, active) = recorder.roles.lock().unwrap().pop().unwrap();
+        assert_eq!(
+            change,
+            RoleChange {
+                grant,
+                role: granted.into(),
+                grantee,
+            },
+            "{sql}"
+        );
+        assert_eq!((by.as_str(), active.as_str()), ("ana", "securityadmin"));
+    }
+    for sql in [
+        "grant role accountadmin to role heir",
+        "grant role analyst to role ACCOUNTADMIN",
+        "revoke role analyst from role accountadmin",
+        "revoke role accountadmin from role heir",
+        "revoke role accountadmin from user bob",
+    ] {
+        let e = grant_as(with(recorder.clone()), "accountadmin", sql).unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{sql}: {e}");
+        assert!(e.message.contains("protected role"), "{sql}: {e}");
+    }
+    let e = grant_as(
+        with(recorder.clone()),
+        "refused",
+        "grant role analyst to role heir",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
+    let e = grant_as(
+        Arc::new(GrantedElsewhere(Arc::default())),
+        "securityadmin",
+        "grant role analyst to user bob",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e}");
+    assert!(recorder.roles.lock().unwrap().is_empty());
+}
+
+/// `CREATE ROLE` and `DROP ROLE` reach the policy store as the signed-in
+/// user and its active role, with the name folded to lower case and the
+/// comment as written. A role that exists is `LAKESPACE_OBJECT_EXISTS` (a
+/// notice with `IF NOT EXISTS`), a missing one `LAKESPACE_OBJECT_NOT_FOUND`
+/// (a notice with `IF EXISTS`). Names that are not plain, `OR REPLACE`,
+/// other properties, `CASCADE` and dropping `ACCOUNTADMIN` are refused
+/// before the store is asked; the store's refusals are the statement's, and
+/// a provider without the store refuses.
+#[test]
+fn create_and_drop_role_reach_the_policy_store() {
+    let recorder = Arc::new(ChangeRecorder::default());
+    let with =
+        |grants: Arc<ChangeRecorder>| -> Arc<dyn PolicyProvider> { Arc::new(Recording(grants)) };
+    let cases = [
+        (
+            "create role QA_Viewer",
+            RoleDefinition::Create {
+                role: "qa_viewer".into(),
+                comment: None,
+            },
+        ),
+        (
+            "create role if not exists docs_qa comment = 'Reads the QA tables'",
+            RoleDefinition::Create {
+                role: "docs_qa".into(),
+                comment: Some("Reads the QA tables".into()),
+            },
+        ),
+        (
+            "create role \"Mixed_1$\"",
+            RoleDefinition::Create {
+                role: "mixed_1$".into(),
+                comment: None,
+            },
+        ),
+        (
+            "drop role QA_VIEWER",
+            RoleDefinition::Drop {
+                role: "qa_viewer".into(),
+            },
+        ),
+        (
+            "drop role if exists _staging",
+            RoleDefinition::Drop {
+                role: "_staging".into(),
+            },
+        ),
+    ];
+    for (sql, expected) in cases {
+        grant_as(with(recorder.clone()), "securityadmin", sql)
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let (change, by, active) = recorder.defined.lock().unwrap().pop().unwrap();
+        assert_eq!(change, expected, "{sql}");
+        assert_eq!((by.as_str(), active.as_str()), ("ana", "securityadmin"));
+    }
+
+    // What exists, or does not: an error, or a notice with IF [NOT] EXISTS.
+    let e = grant_as(with(recorder.clone()), "securityadmin", "create role taken").unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectExists, "{e}");
+    let e = grant_as(with(recorder.clone()), "securityadmin", "drop role gone").unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e}");
+    for sql in [
+        "create role if not exists taken",
+        "drop role if exists gone",
+    ] {
+        let notice = notice_as(with(recorder.clone()), "securityadmin", sql)
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert!(
+            notice.as_deref().is_some_and(|n| n.contains("nothing was")),
+            "{sql}: {notice:?}"
+        );
+    }
+    recorder.defined.lock().unwrap().clear();
+
+    // Refused before the store is asked.
+    for (sql, code) in [
+        ("drop role accountadmin", ErrorCode::PermissionDenied),
+        (
+            "drop role if exists ACCOUNTADMIN",
+            ErrorCode::PermissionDenied,
+        ),
+        ("create role \"two words\"", ErrorCode::SyntaxError),
+        ("create role \"9lives\"", ErrorCode::SyntaxError),
+        ("create role \"semi;colon\"", ErrorCode::SyntaxError),
+        ("create role a.b", ErrorCode::SyntaxError),
+        ("create role \"all\"", ErrorCode::SyntaxError),
+        ("drop role \"none\"", ErrorCode::SyntaxError),
+        ("create or replace role r", ErrorCode::FeatureUnsupported),
+        ("drop role r cascade", ErrorCode::FeatureUnsupported),
+        ("drop role r restrict", ErrorCode::FeatureUnsupported),
+    ] {
+        let e = grant_as(with(recorder.clone()), "accountadmin", sql).unwrap_err();
+        assert_eq!(e.code, code, "{sql}: {e}");
+    }
+    let e = grant_as(
+        with(recorder.clone()),
+        "accountadmin",
+        "drop role accountadmin",
+    )
+    .unwrap_err();
+    assert!(
+        e.message
+            .to_lowercase()
+            .contains("accountadmin is a protected role"),
+        "{e}"
+    );
+    let long = format!("create role r{}", "x".repeat(128));
+    let e = grant_as(with(recorder.clone()), "accountadmin", &long).unwrap_err();
+    assert_eq!(e.code, ErrorCode::SyntaxError, "{e}");
+    let comment = format!("create role r comment = '{}'", "c".repeat(1025));
+    let e = grant_as(with(recorder.clone()), "accountadmin", &comment).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidProperty, "{e}");
+    assert!(recorder.defined.lock().unwrap().is_empty());
+
+    // The store's refusals: who may, and a role a user holds.
+    let e = grant_as(with(recorder.clone()), "refused", "create role r").unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
+    let e = grant_as(with(recorder.clone()), "refused", "drop role r").unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
+    let e = grant_as(with(recorder.clone()), "securityadmin", "drop role held").unwrap_err();
+    assert_eq!(e.code, ErrorCode::DependentObjects, "{e}");
+    // A provider whose grants cannot record changes.
+    for sql in ["create role r", "drop role r"] {
+        let e = grant_as(
+            Arc::new(GrantedElsewhere(Arc::default())),
+            "securityadmin",
+            sql,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}: {e}");
+    }
+    // Without a policy store at all.
+    let e = grant_as(Arc::new(NoStore), "securityadmin", "create role r").unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e}");
+    assert!(e.message.contains("policy store"), "{e}");
+    assert!(recorder.defined.lock().unwrap().is_empty());
+}
+
+/// Runs `sql` as `ana` under `role`; returns the notice it left.
+fn notice_as(policy: Arc<dyn PolicyProvider>, role: &str, sql: &str) -> Result<Option<String>> {
+    let (role, sql) = (role.to_owned(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = LakeSpaceSession::new();
+            s.set_policy_provider(policy);
+            s.set_user("ana");
+            s.set_role(&role);
+            rt.block_on(s.execute(&sql))?;
+            Ok(s.notice())
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// A policy provider without the policy store's grants.
+#[derive(Debug)]
+struct NoStore;
+
+impl PolicyProvider for NoStore {
+    fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
+        Ok(TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
 }
 
 /// Grants every read; its grants record changes.

@@ -38,7 +38,6 @@ export function RunHistoryDrawer({
 }) {
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const [collapsed, setCollapsed] = useState(false);
-  const [resizing, setResizing] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
 
@@ -90,7 +89,6 @@ export function RunHistoryDrawer({
 
   const stop = useCallback(() => {
     dragRef.current = null;
-    setResizing(false);
     document.body.style.cursor = "";
     document.body.style.userSelect = "";
     window.removeEventListener("pointermove", onPointerMove);
@@ -102,7 +100,6 @@ export function RunHistoryDrawer({
       if (collapsed) return;
       event.preventDefault();
       dragRef.current = { startY: event.clientY, startHeight: height };
-      setResizing(true);
       document.body.style.cursor = "row-resize";
       document.body.style.userSelect = "none";
       window.addEventListener("pointermove", onPointerMove);
@@ -141,9 +138,6 @@ export function RunHistoryDrawer({
       }
       className={cn(
         "pointer-events-auto mx-4 mb-3 flex shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-lg",
-        resizing
-          ? "transition-none"
-          : "transition-[height] duration-200 ease-in-out",
       )}
     >
       {!collapsed ? (
@@ -168,12 +162,7 @@ export function RunHistoryDrawer({
           className="rounded-xs p-0.5 text-muted-foreground transition-colors hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           onClick={() => setCollapsed((prev) => !prev)}
         >
-          <ChevronDown
-            className={cn(
-              "size-4 transition-transform",
-              collapsed && "-rotate-90",
-            )}
-          />
+          <ChevronDown className={cn("size-4", collapsed && "-rotate-90")} />
         </button>
         <span className="flex items-center gap-1.5 type-body-medium text-foreground">
           <History

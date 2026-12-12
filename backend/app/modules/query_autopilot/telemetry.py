@@ -108,7 +108,7 @@ class Collector:
         try:
             shape = await session.autopilot_structure(sql)
             identity.gateway_shape = QueryShape(
-                shape.family, None, True, True, None, tuple(shape.tables), version=1,
+                shape.family, shape.canonical, True, True, None, tuple(shape.tables), version=1,
             )
             scope = Scope(principal=caller.principal, active_role=caller.active_role,
                           database=session.workload_database or "",

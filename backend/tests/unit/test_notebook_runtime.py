@@ -713,6 +713,65 @@ async def test_without_a_readable_ca_no_token_is_minted(env, monkeypatch, tmp_pa
     await drain(env["worker"])
     runtime = await state.active_runtime(CH)
     assert runtime is not None and not runtime.lakespace_attached
-    assert runtime.lakespace_error == "Data cannot be reached from notebooks on this deployment"
+    assert runtime.lakespace_error == worker_module.NOT_SET_UP
     assert not any(k.startswith("/tmp/lakespace/.cred-") for k in env["provider"].files)
     assert await env["redis"].keys(f"{data_tokens.NOTEBOOK.token_prefix}*") == []
+
+
+async def _with_gateway_trust(monkeypatch, tmp_path) -> None:
+    from tests.unit.test_proxy_engine_login import _certificate
+
+    cert, _key = _certificate(tmp_path)
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Gateway())
+    monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", cert)
+
+
+async def test_a_failed_attach_says_what_to_do_and_logs_the_reason(
+    env, monkeypatch, tmp_path, caplog
+):
+    # UI QA 2026-12-11 D5: the kernel had a credential and could not attach;
+    # the menu said only "not reachable" and the reason was lost.
+    await _with_gateway_trust(monkeypatch, tmp_path)
+    trusted = env["provider"]._trusted
+    reason = "IO Error: Failed to connect to MySQL server: Connection refused"
+
+    def failing(name, arg):
+        if name == "bootstrap":
+            return {"ready": True, "python": "3.12.7",
+                    "lakespace": {"attached": False, "error": reason}}
+        return trusted(name, arg)
+
+    monkeypatch.setattr(env["provider"], "_trusted", failing)
+    with caplog.at_level("WARNING", logger=worker_module.logger.name):
+        runtime = await started(env)
+    assert not runtime.lakespace_attached
+    assert runtime.lakespace_error == worker_module.NOT_REACHABLE
+    assert "ask an administrator" in runtime.public()["lakespace_error"]
+    # The raw connection error is for the operator's log, not the menu.
+    assert reason not in json.dumps(runtime.public())
+    assert any(reason in record.getMessage() for record in caplog.records)
+
+
+async def test_without_a_proxy_address_the_runtime_says_it_is_not_set_up(env, monkeypatch):
+    monkeypatch.setattr(settings, "NOTEBOOK_PROXY_ADDRESS", "")
+    runtime = await started(env)
+    assert not runtime.lakespace_attached
+    assert runtime.lakespace_error == worker_module.NOT_SET_UP
+
+
+async def test_runtime_catalogs_send_no_show_catalogs(monkeypatch):
+    """The engine has no ``SHOW CATALOGS``: a runtime attaches LakeSpace's own
+    catalog without asking, so no failed statement reaches the user's query
+    history on each token mint (QA D14)."""
+    from app.modules.query.service import query_service
+
+    async def refuse(*_args, **_kwargs):
+        raise AssertionError("a runtime start sent a statement")
+
+    monkeypatch.setattr(query_service, "execute", refuse)
+    monkeypatch.setattr(query_service, "execute_statements", refuse)
+    first = await worker_module.visible_catalogs(object())  # type: ignore[arg-type]
+    first[0]["name"] = "changed"
+    assert await worker_module.visible_catalogs(object()) == [  # type: ignore[arg-type]
+        {"name": "default_catalog", "type": "Internal"}
+    ]

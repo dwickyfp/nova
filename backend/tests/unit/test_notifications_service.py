@@ -227,6 +227,9 @@ async def test_the_feed_merges_every_source_for_the_caller_only(monkeypatch):
                 "at": NOW - timedelta(hours=1), "agent": None, "thread": "Churn"}],
         _MENTIONS=[{"comment_id": "c1", "resource_id": "d1", "author": "carol",
                     "at": NOW - timedelta(minutes=1), "dashboard": "Weekly sales"}],
+        _AUTOPILOT=[{"id": "h1", "opportunity_id": "cand-1", "kind": "APPLICATION_SQL",
+                     "targets": ["sales.orders"], "sender": "admin",
+                     "at": NOW - timedelta(minutes=2)}],
     )
 
     @asynccontextmanager
@@ -245,8 +248,18 @@ async def test_the_feed_merges_every_source_for_the_caller_only(monkeypatch):
     monkeypatch.setattr(service, "metadata_transaction", transaction)
     monkeypatch.setattr(service, "read_value", read_value)
     feed = await service.feed(USER)
-    assert [item.kind for item in feed.items] == ["mention", "health", "astro", "access"]
-    assert feed.unread == 4
+    assert [item.kind for item in feed.items] == [
+        "mention", "autopilot", "health", "astro", "access"]
+    assert feed.unread == 5
+    sent = feed.items[1]
+    assert (sent.id, sent.title, sent.source, sent.detail, sent.target_id) == (
+        "autopilot:h1",
+        "admin sent you a suggestion: Change the query that reads sales.orders",
+        "Autopilot",
+        "it changes a query you run",
+        "cand-1",
+    )
+    assert connection.params[service._AUTOPILOT] == ("dwicky", "dwicky", service.LIMIT)
     assert connection.params[service._ALERTS] == ("dwicky", service.LIMIT)
     assert connection.params[service._ACCESS] == ("dwicky", "dwicky", service.LIMIT)
     assert connection.params[service._RUNS] == ("dwicky", ["ANALYST", "FINANCE"], service.LIMIT)

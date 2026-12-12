@@ -30,6 +30,12 @@ function runtimeStatusTone(status: RuntimeHealthStatus) {
   return 'warning' as const
 }
 
+/** "3 active workers reporting heartbeats" reads as "3 ready". */
+function workersReady(message: string) {
+  const count = /(\d+)\s+active\s+worker/i.exec(message)?.[1]
+  return count ? `${count} ready` : 'Ready to run tasks'
+}
+
 function runtimeStatusLabel(status: RuntimeHealthStatus) {
   if (status === 'healthy') return 'Healthy'
   if (status === 'unhealthy') return 'Unhealthy'
@@ -49,10 +55,10 @@ export function RuntimeHealthPanel({
 }) {
   const services = data
     ? [
-        { label: 'Query engine', health: data.gateway },
-        { label: 'Session store', health: data.redis },
-        { label: 'Scheduler', health: data.scheduler },
-        { label: 'Workers', health: data.worker },
+        { label: 'Query engine', health: data.gateway, ready: 'Ready for queries' },
+        { label: 'Session store', health: data.redis, ready: 'Keeping sessions' },
+        { label: 'Scheduler', health: data.scheduler, ready: 'Running tasks on schedule' },
+        { label: 'Workers', health: data.worker, ready: workersReady(data.worker.message) },
       ]
     : []
   const unhealthy = services.filter(({ health }) => health.status === 'unhealthy').length
@@ -98,7 +104,7 @@ export function RuntimeHealthPanel({
         </Callout>
       ) : (
         <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
-          {services.map(({ label, health }) => (
+          {services.map(({ label, health, ready }) => (
             <div
               key={label}
               className='flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-surface px-3.5 py-[11px]'
@@ -109,8 +115,10 @@ export function RuntimeHealthPanel({
                   {runtimeStatusLabel(health.status)}
                 </StatusBadge>
               </div>
-              <p className='truncate type-caption text-muted-foreground' title={health.message}>
-                {health.message}
+              {/* A healthy service gets a plain line; the service's own message
+                  names its internals, so it shows only when something is wrong. */}
+              <p className='truncate type-caption text-muted-foreground' title={health.status === 'healthy' ? undefined : health.message}>
+                {health.status === 'healthy' ? ready : health.message}
               </p>
             </div>
           ))}
@@ -133,9 +141,7 @@ export function ClusterMonitorPage() {
 
   useEffect(() => {
     if (metricsQuery.error) {
-      toast.error('Failed to load query engine metrics', {
-        description: metricsQuery.error.message,
-      })
+      toast.error('Could not load query health')
     }
   }, [metricsQuery.error])
 
@@ -152,7 +158,7 @@ export function ClusterMonitorPage() {
   return (
     <LakePage
       title='Cluster Monitor'
-      description='The query engine, LakeSpace services and query health, read live.'
+      description='Services and query health, read live.'
       badge={
         engineDown ? <StatusBadge tone='danger'>Query engine not ready</StatusBadge> : null
       }

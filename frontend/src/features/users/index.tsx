@@ -358,7 +358,7 @@ function InlineCheckboxList({
 }) {
   if (options.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed px-3 py-4 text-sm text-muted-foreground">
+      <div className="rounded-lg border border-border px-3 py-4 type-body text-muted-foreground">
         {emptyLabel}
       </div>
     );
@@ -1417,12 +1417,19 @@ export function Users() {
                   }))
                 }
               />
-              <label className="flex items-center justify-between gap-2 type-body">Studio News
-              <Switch checked={userForm.news} onCheckedChange={news => setUserForm(current => ({...current, news}))} /></label>
-            <p className="type-caption text-muted-foreground">
+              <p className="type-caption text-muted-foreground">
                 Only the default role is active at sign-in.
               </p>
             </div>
+            <label className="flex items-center justify-between gap-2">
+              <span className="flex flex-col">
+                <span className="type-body text-foreground">Studio News</span>
+                <span className="type-caption text-muted-foreground">
+                  Shows the News page in Studio
+                </span>
+              </span>
+              <Switch checked={userForm.news} onCheckedChange={news => setUserForm(current => ({...current, news}))} />
+            </label>
             <p className="flex items-center gap-1.5 type-caption text-muted-foreground">
               <Lock aria-hidden="true" className="size-[13px]" />
               {NEW_PASSWORD_RULE}. The password is set in the database. LakeSpace keeps no copy.

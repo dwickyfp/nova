@@ -50,7 +50,7 @@ function ConceptCard({ concept, domainName, tone, rect, figure, state, onOpen }:
       style={{ left: rect.x - 5, top: rect.y - 5, width: rect.w + 10, height: rect.h + 10 }} /> : null}
     <button type='button' onClick={onOpen} aria-label={`${concept.label}, ${KIND_LABELS[concept.kind]} in ${domainName}`}
       aria-pressed={state === 'focus'}
-      className={cn('absolute flex flex-col gap-2 rounded-xl bg-surface px-3.5 py-3 text-start shadow-[0_1px_2px_rgb(24_24_27/0.06)] outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring',
+      className={cn('absolute flex flex-col gap-2 rounded-xl bg-surface px-3.5 py-3 text-start shadow-[0_1px_2px_rgb(24_24_27/0.06)] outline-none focus-visible:ring-2 focus-visible:ring-ring',
         state === 'focus' ? 'border-2 border-lake' : state === 'lit' ? 'border-[1.5px] border-lake' : 'border border-border',
         state === 'faded' && 'opacity-40')}
       style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}>
@@ -273,9 +273,9 @@ export function GraphCanvas({ graph, focusId, onFocus, onOpenRelation, view, onV
   return <div ref={host} className='relative min-h-0 flex-1 overflow-auto border-t border-border bg-subtle'>
     <div className='absolute inset-x-5 top-3 z-10 flex h-7 items-center gap-2'>
       <div className={cn('relative', focus ? 'w-[200px]' : 'w-[260px]')}>
-        <Search aria-hidden className='pointer-events-none absolute start-[9px] top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground' />
+        <Search aria-hidden className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
         <Input type='search' aria-label='Find a concept' value={search} onChange={(event) => setSearch(event.target.value)}
-          placeholder={focus ? 'Find a concept' : 'Find a concept, metric or synonym'} className='h-[26px] bg-surface ps-[27px]' />
+          placeholder={focus ? 'Find a concept' : 'Find a concept, metric or synonym'} className='h-[26px] rounded-(--radius-nav) border-shell ps-[27px]' />
       </div>
       {focus ? <AppliedFilterChip name='Focus' value={focus.label} onClear={() => onFocus(null)} clearLabel='Leave focus' /> : null}
       <ChoiceChip name='Domain' value={domainFilter ?? 'All'} options={['All', ...graph.domains.map((domain) => domain.name)]}

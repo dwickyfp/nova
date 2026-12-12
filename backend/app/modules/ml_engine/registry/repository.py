@@ -15,9 +15,11 @@ from importlib.metadata import version as package_version
 from typing import Any
 
 from app.common.metadata_actors import metadata_scope, owner_actor
+from app.common.roles import is_account_admin
 from app.core.config import settings
 from app.core.metadata_actor import bound_actor, current_actor
 from app.core.metadata_db import MetadataConflict
+from app.modules.access_control import model_access
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.ml_engine.metadata_repository import MLMetadataRepository
 from app.modules.ml_engine.spec import (
@@ -197,11 +199,17 @@ class ModelRegistryRepository:
         tenant: str = "default",
         actor: SecurityContext | None = None,
     ) -> dict[str, Any] | None:
-        async with self._repository(self._reader(actor), read_only=True) as repository:
+        reader = self._reader(actor)
+        async with self._repository(reader, read_only=True) as repository:
             row = await repository.resolve_alias(
                 alias, owner_name=owner_name, database_name=database_name, tenant=tenant
             )
-            return dict(row) if row else None
+        if row is None:
+            return None
+        # The alias is the caller's; the model it points at may be shared with
+        # their role. Each use checks again, so a revoked grant stops it.
+        await model_access.require("use", reader, _model_of(row))
+        return dict(row)
 
     async def get_version(
         self,
@@ -223,6 +231,36 @@ class ModelRegistryRepository:
             )
             return dict(row) if row else None
 
+    async def shared_version(
+        self,
+        model_id: str,
+        version: int,
+        *,
+        database_name: str | None,
+        tenant: str = "default",
+        actor: SecurityContext | None = None,
+    ) -> dict[str, Any] | None:
+        """A published version of a model the caller may use but may not own:
+        ``USAGE`` from the policy store (``model_access``). ``None`` when no
+        such version exists in the database; a refusal raises."""
+        reader = self._reader(actor)
+        async with self._repository(reader, read_only=True) as repository:
+            row = await repository.shared_version(
+                model_id, version, database_name=database_name, tenant=tenant
+            )
+        if row is None:
+            return None
+        await model_access.require("use", reader, _model_of(row))
+        return dict(row)
+
+    async def model_row(
+        self, model_id: str, *, tenant: str = "default", actor: SecurityContext | None = None,
+    ) -> dict[str, Any] | None:
+        """One model's owner and scope, for an access check."""
+        async with self._repository(self._reader(actor), read_only=True) as repository:
+            row = await repository.model_row(model_id, tenant=tenant)
+            return dict(row) if row else None
+
     async def set_alias(
         self,
         alias: str,
@@ -233,8 +271,17 @@ class ModelRegistryRepository:
         database_name: str | None,
         tenant: str = "default",
     ) -> dict[str, Any]:
-        """Create or move the owner's alias to a published version of their model."""
+        """Create or move the owner's alias to a published version of their
+        model, or of a model their active role has ``USAGE`` on."""
         owner_name = actor.principal
+        owned = await self.get_version(
+            model_id, version, owner_name=owner_name, database_name=database_name,
+            tenant=tenant, actor=actor,
+        )
+        if owned is None and await self.shared_version(
+            model_id, version, database_name=database_name, tenant=tenant, actor=actor,
+        ) is None:
+            raise ValueError("Model version not found")
         try:
             async with self._repository(actor) as repository:
                 target = await repository.get_version(
@@ -243,6 +290,8 @@ class ModelRegistryRepository:
                     owner_name=owner_name,
                     database_name=database_name,
                     tenant=tenant,
+                ) or await repository.shared_version(
+                    model_id, version, database_name=database_name, tenant=tenant
                 )
                 if target is None:
                     raise ValueError("Model version not found")
@@ -324,6 +373,32 @@ class ModelRegistryRepository:
                 owner_name=owner_name, database_name=database_name, tenant=tenant
             )
 
+    async def list_visible_models(
+        self,
+        *,
+        actor: SecurityContext,
+        database_name: str | None,
+        tenant: str = "default",
+    ) -> list[dict[str, Any]]:
+        """The models ``actor`` may see (``model_access``), each with
+        ``access``: ``owner``, ``usage`` or ``administrator``. An unreadable
+        policy store refuses the listing (``ModelAccessUnavailable``)."""
+        grants = await model_access.read_grants(actor)
+        async with self._repository(actor, read_only=True) as repository:
+            rows = await repository.list_candidate_models(
+                owner_name=actor.principal,
+                model_ids=sorted(grants.models),
+                databases=sorted(grants.databases | {d for d, _ in grants.schemas}),
+                everything=is_account_admin(actor.active_role),
+                database_name=database_name,
+                tenant=tenant,
+            )
+        return [
+            {**row, "access": model_access.access_label(actor, row, grants)}
+            for row in rows
+            if model_access.may("see", actor, row, grants)
+        ]
+
     async def list_versions(
         self, model_id: str, *, actor: SecurityContext | None = None,
     ) -> list[dict[str, Any]]:
@@ -340,6 +415,16 @@ class ModelRegistryRepository:
         """Delete the owner's model, its aliases and versions in one transaction."""
         async with self._repository(actor) as repository:
             return await repository.delete_model(model_id)
+
+
+def _model_of(row: dict[str, Any]) -> dict[str, Any]:
+    """The fields of a resolved version that an access check reads."""
+    return {
+        "model_id": row.get("model_id"),
+        "created_by": row.get("model_owner"),
+        "database_name": row.get("database_name"),
+        "schema_name": row.get("schema_name"),
+    }
 
 
 model_registry_repository = ModelRegistryRepository()

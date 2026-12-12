@@ -33,6 +33,15 @@ describe('LakeSpace grant statements', () => {
       .toBe('GRANT OPERATE ON FUTURE TASKS IN SCHEMA "sales"."etl" TO ROLE "analyst" WITH GRANT OPTION;')
   })
 
+  it('names one model by what it has, with or without a schema', () => {
+    expect(grantStatement('analyst', grant({ privilege: 'USAGE', scope: 'MODEL', database: null, object_name: 'churn' })))
+      .toBe('GRANT USAGE ON MODEL "sales"."churn" TO ROLE "analyst";')
+    expect(grantStatement('analyst', grant({ privilege: 'USAGE', scope: 'MODEL', object_name: 'churn' })))
+      .toBe('GRANT USAGE ON MODEL "sales"."public"."churn" TO ROLE "analyst";')
+    expect(grantStatement('analyst', grant({ privilege: 'USAGE', scope: 'FUTURE MODEL', database: null })))
+      .toBe('GRANT USAGE ON FUTURE MODELS IN DATABASE "sales" TO ROLE "analyst";')
+  })
+
   it('writes a database or a schema, quoting a name that is not plain', () => {
     expect(grantStatement('analyst', grant({ privilege: 'CREATE SCHEMA', scope: 'CATALOG', database: null })))
       .toBe('GRANT CREATE SCHEMA ON DATABASE "sales" TO ROLE "analyst";')
@@ -43,8 +52,8 @@ describe('LakeSpace grant statements', () => {
 
 describe('listed LakeSpace privileges', () => {
   it('names the kind in words', () => {
-    expect(['ALL TABLE', 'FUTURE STAGE', 'DYNAMIC TABLE', 'DATABASE', 'CATALOG', 'SYSTEM'].map(lakespaceKindLabel))
-      .toEqual(['All tables', 'Future stages', 'Dynamic table', 'Schema', 'Database', 'Account'])
+    expect(['ALL TABLE', 'FUTURE STAGE', 'DYNAMIC TABLE', 'DATABASE', 'CATALOG', 'SYSTEM', 'MODEL', 'ALL MODEL'].map(lakespaceKindLabel))
+      .toEqual(['All tables', 'Future stages', 'Dynamic table', 'Schema', 'Database', 'Account', 'Model', 'All models'])
   })
 
   it('shows the whole path, with .* for a scope', () => {
@@ -114,6 +123,18 @@ describe('Add privilege on LakeSpace', () => {
     await expect.poll(() => vi.mocked(api.post).mock.calls.length).toBe(1)
     expect(vi.mocked(api.post).mock.calls[0][1]).toEqual({ privilege: 'SELECT', scope: 'TABLE', selector_mode: 'specific',
       catalog: 'sales', database: 'public', object_name: 'orders', with_grant_option: true })
+  })
+
+  it('grants USAGE on one model named in the database, with no schema needed', async () => {
+    show()
+    await userEvent.click(page.getByRole('button', { name: 'Model', exact: true }))
+    await pick('Database', 'sales')
+    await userEvent.fill(page.getByRole('textbox', { name: 'Model' }), 'churn')
+    await expect.element(page.getByText('GRANT USAGE ON MODEL "sales"."churn" TO ROLE "analyst";')).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Add privilege' }))
+    await expect.poll(() => vi.mocked(api.post).mock.calls.length).toBe(1)
+    expect(vi.mocked(api.post).mock.calls[0][1]).toEqual({ privilege: 'USAGE', scope: 'MODEL', selector_mode: 'specific',
+      catalog: 'sales', database: null, object_name: 'churn', with_grant_option: false })
   })
 
   it('names a task by typing, and offers no ALL or FUTURE scope for a dynamic table', async () => {

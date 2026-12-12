@@ -118,7 +118,9 @@ source** at the bottom of the list to go straight to its details. Fill in
 **Name** and the address, then click **Add connection** (**Back** returns to the
 source list). Under **Credentials** you can **Enter them now** or **Use a secret store
 reference** (the name of a secret your administrator set up, never the
-password itself).
+password itself). If the connection cannot be added, the dialog stays open
+and shows the reason, and nothing is saved: correct the details and click
+**Add connection** again.
 
 ## Query an external catalog
 
@@ -173,7 +175,8 @@ from a connection, signed in with that connection's credentials, and keeps it
 for search and browsing. It reads the list again every few minutes. When tables
 are added or changed in the source and you need them sooner:
 
-- click **Refresh metadata** on the catalog in Database Explorer; or
+- open the catalog in Database Explorer and choose **Refresh metadata** in its
+  **...** menu; or
 - run `REFRESH CATALOG` in a worksheet:
 
 ```sql

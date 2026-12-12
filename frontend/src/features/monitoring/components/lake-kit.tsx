@@ -27,6 +27,7 @@ import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import {
   Popover,
@@ -166,7 +167,7 @@ export function ToolbarSpacer() {
   return <div className='hidden flex-1 sm:block' />
 }
 
-/** SPEC Input (26 high, search icon 13, padding 0 8, gap 6). */
+/** SPEC Search field: 26 high, radius 7 on the shell border, a 13 px icon. */
 export function ToolbarSearch({
   value,
   onChange,
@@ -192,7 +193,7 @@ export function ToolbarSearch({
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className='h-[26px] ps-[27px] pe-2'
+        className='h-[26px] rounded-(--radius-nav) border-shell ps-[27px] pe-2'
       />
     </div>
   )
@@ -493,6 +494,10 @@ export function TableFooterBar({
   const current = Math.min(Math.max(page, 1), totalPages)
   const start = total === 0 ? 0 : (current - 1) * pageSize + 1
   const end = Math.min(current * pageSize, total)
+  // The select always shows the size in use, even one a page picked outside the list.
+  const sizes = pageSizes.includes(pageSize)
+    ? pageSizes
+    : [...pageSizes, pageSize].sort((a, b) => a - b)
   return (
     <div className='flex h-9 items-center gap-2 border-t border-border ps-3 pe-2.5'>
       <span className='type-caption text-muted-foreground tabular-nums'>
@@ -516,7 +521,7 @@ export function TableFooterBar({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {pageSizes.map((size) => (
+              {sizes.map((size) => (
                 <SelectItem key={size} value={String(size)}>
                   {size}
                 </SelectItem>
@@ -854,9 +859,9 @@ export function StatsStrip({ items, className }: { items: StatItem[]; className?
 
 /* -------------------------------------------------------------- states */
 
-/** Empty state (SPEC Empty state): muted tile, Title/Section, Caption, one action. */
+/** Empty state (SPEC Empty state): the shared state, muted tile, Title/Section, Caption, one action. */
 export function LakeEmpty({
-  icon: Icon = Inbox,
+  icon = Inbox,
   title,
   description,
   action,
@@ -869,26 +874,13 @@ export function LakeEmpty({
   className?: string
 }) {
   return (
-    <div
-      data-slot='empty-state'
-      className={cn(
-        'flex flex-col items-center gap-2.5 px-4 py-6 text-center',
-        className
-      )}
-    >
-      <span className='inline-flex size-9 items-center justify-center rounded-lg bg-muted text-ink-secondary'>
-        <Icon aria-hidden='true' className='size-[18px]' />
-      </span>
-      <div className='flex flex-col items-center gap-0.5'>
-        <p className='type-title-section text-foreground'>{title}</p>
-        {description ? (
-          <p className='max-w-[280px] type-caption text-muted-foreground'>
-            {description}
-          </p>
-        ) : null}
-      </div>
-      {action}
-    </div>
+    <EmptyState
+      icon={icon}
+      title={title}
+      description={description}
+      action={action}
+      className={className}
+    />
   )
 }
 
@@ -915,7 +907,7 @@ export function SkeletonRows({
         <div
           key={i}
           style={{ height }}
-          className='flex items-center gap-3 border-b border-divider px-2.5 last:border-b-0'
+          className='flex shrink-0 items-center gap-3 border-b border-divider px-2.5 last:border-b-0'
         >
           <span className='h-2.5 w-36 rounded-[5px] bg-emphasis' />
           <span className='h-2 flex-1 rounded-xs bg-muted' />

@@ -95,15 +95,13 @@ function useDebounced(value: string, delay = 150) {
 }
 
 /** A new SQL file that reads ``table``, named after it and opened in the editor. */
-async function newQueryOn(table: TableResult | undefined, term: string): Promise<string> {
-  const base = (table?.name ?? term).replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60) || 'query'
+async function newQueryOn(table: TableResult): Promise<string> {
+  const base = table.name.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60) || 'query'
   const tree = await api.get<{ entries: Array<{ name: string; parent_path: string }> }>('/workspaces/tree')
   const taken = new Set(tree.entries.filter((entry) => entry.parent_path === '').map((entry) => entry.name.toLowerCase()))
   let name = `${base}.sql`
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base}-${n}.sql`
-  const content = table
-    ? `SELECT *\nFROM ${table.catalog === 'default_catalog' ? '' : `${table.catalog}.`}${table.database}.${table.name}\nLIMIT 100;\n`
-    : `-- ${term}\n`
+  const content = `SELECT *\nFROM ${table.catalog === 'default_catalog' ? '' : `${table.catalog}.`}${table.database}.${table.name}\nLIMIT 100;\n`
   const created = await api.post<{ entry: { id: string } }>('/workspaces/files', { name, parent_path: '', content })
   return created.entry.id
 }
@@ -148,10 +146,15 @@ export function CommandMenu() {
         })
       )
     )
-  const newQuery = () =>
+  // A query reads a data object, so the action exists only when a table, view
+  // or materialized view matched; a page or setting never offers it.
+  const queryTable = tables[0]
+  const newQuery = () => {
+    if (!queryTable) return
     runCommand(() =>
-      void newQueryOn(tables[0], typed).then((id) => go(`/workspaces?file=${encodeURIComponent(id)}`))
+      void newQueryOn(queryTable).then((id) => go(`/workspaces?file=${encodeURIComponent(id)}`))
     )
+  }
 
   const pageGroups = [
     { key: 'go', title: 'Go to', items: [...sidebarData.top, ...sidebarData.bottom] },
@@ -288,7 +291,9 @@ export function CommandMenu() {
                   {(
                     [
                       ['ask', `Ask Astro about ${typed}`, tables.length ? 'Opens Astro with this table in context' : 'Opens Astro with your question', MessageSquare, 'N', askAstro],
-                      ['query', `New query on ${typed}`, 'Opens the SQL editor', Terminal, 'Q', newQuery],
+                      ...(queryTable
+                        ? [['query', `New query on ${queryTable.label}`, 'Opens the SQL editor', Terminal, 'Q', newQuery] as const]
+                        : []),
                     ] as const
                   ).map(([id, label, description, Icon, key, run]) => (
                     <CommandItem key={id} value={`action ${id}`} className={describedClass} onSelect={run} aria-keyshortcuts={`Alt+${key}`}>

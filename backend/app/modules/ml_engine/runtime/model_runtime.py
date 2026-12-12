@@ -56,6 +56,27 @@ class ModelRuntime:
             raise ValueError(f"Model alias '{alias}' was not found in this scope")
         return row
 
+    async def _version(
+        self, model_id: str, version: int, owner_name: str, database_name: str | None,
+        tenant: str,
+    ) -> dict[str, Any] | None:
+        """The owner's published version; else one of a model shared with the
+        caller's active role (``USAGE`` in the policy store), which the
+        registry checks and refuses with ``ModelAccessDenied``."""
+        metadata = await self.repository.get_version(
+            model_id,
+            version,
+            owner_name=owner_name,
+            database_name=database_name,
+            tenant=tenant,
+        )
+        shared = getattr(self.repository, "shared_version", None)
+        if metadata is None and shared is not None:
+            metadata = await shared(
+                model_id, version, database_name=database_name, tenant=tenant
+            )
+        return metadata
+
     async def load(self, metadata: dict[str, Any]) -> dict:
         key = (
             str(metadata.get("tenant_name", "default")) + ":" + str(metadata["model_id"]),
@@ -116,13 +137,7 @@ class ModelRuntime:
         tenant: str = "default",
     ) -> tuple[dict[str, Any], list[Any], list[dict[str, float]] | None]:
         """Predict with one immutable model version, bypassing alias movement."""
-        metadata = await self.repository.get_version(
-            model_id,
-            version,
-            owner_name=owner_name,
-            database_name=database_name,
-            tenant=tenant,
-        )
+        metadata = await self._version(model_id, version, owner_name, database_name, tenant)
         if metadata is None:
             raise ValueError(f"Model version '{model_id}:{version}' was not found")
         bundle = await self.load(metadata)
@@ -187,13 +202,7 @@ class ModelRuntime:
         series: str | None = None,
         tenant: str = "default",
     ) -> tuple[dict[str, Any], pa.Table]:
-        metadata = await self.repository.get_version(
-            model_id,
-            version,
-            owner_name=owner_name,
-            database_name=database_name,
-            tenant=tenant,
-        )
+        metadata = await self._version(model_id, version, owner_name, database_name, tenant)
         if metadata is None:
             raise ValueError(f"Model version '{model_id}:{version}' was not found")
         bundle = await self.load(metadata)

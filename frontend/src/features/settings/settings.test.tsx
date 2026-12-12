@@ -74,6 +74,10 @@ it('changes the password from the Security tab and shows a refusal', async () =>
   await expect.element(screen.getByRole('dialog', { name: 'Change password' })).toBeVisible()
   const submit = screen.getByRole('dialog').getByRole('button', { name: 'Change password' })
   await expect.element(submit).toBeDisabled()
+  // The server refuses the last three passwords; the dialog says so up front.
+  await expect
+    .element(screen.getByRole('dialog').getByText("You can't reuse any of your last three passwords."))
+    .toBeVisible()
 
   await screen.getByLabelText('Current password').fill('old-secret-1')
   await screen.getByLabelText('New password', { exact: true }).fill('new-secret-22')
@@ -111,5 +115,5 @@ it('confirms only other Console sessions and keeps the SQL client outside the re
   await screen.getByRole('button', { name: 'Sign out of other sessions' }).click()
   await screen.getByRole('button', { name: 'Sign out others' }).click()
   expect(post).toHaveBeenCalledWith('/auth/profile/sessions/revoke', { references: ['opaque-reference'] })
-  await expect.element(screen.getByText(/Direct SQL connections cannot be ended here/)).toBeVisible()
+  await expect.element(screen.getByText(/Close direct SQL connections in the SQL client/)).toBeVisible()
 })

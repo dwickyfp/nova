@@ -8,18 +8,6 @@ import { formatDateTime as formatZonedDateTime } from '@/lib/datetime'
 
 const EMPTY = '—'
 
-/** `75` → `1m 15s`, `3720` → `1h 2m`. Expects at least one minute. */
-function formatLongSeconds(totalSeconds: number): string {
-  const rounded = Math.round(totalSeconds)
-  const minutes = Math.floor(rounded / 60)
-  const seconds = rounded % 60
-  if (minutes < 60) return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
-
-  const hours = Math.floor(minutes / 60)
-  const remainingMinutes = minutes % 60
-  return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`
-}
-
 /** `63` → `1m 03s`, `3900` → `1h 05m`: two digits once a larger unit shows, as the frames print it. */
 function formatElapsedSeconds(totalSeconds: number): string {
   const total = Math.round(totalSeconds)
@@ -29,21 +17,24 @@ function formatElapsedSeconds(totalSeconds: number): string {
   return hours ? `${hours}h ${pad(minutes)}m` : `${minutes}m ${pad(total % 60)}s`
 }
 
-/** A duration in milliseconds as the frames print it: `850ms`, `1.4s`, `48s`, `1m 03s`, `1h 05m`. */
+/**
+ * The one duration format of the product, from milliseconds, as the frames
+ * print it: `212 ms`, `1.4 s`, `48 s`, `1m 03s`, `1h 05m`. A space sits
+ * before a single unit; seconds keep one decimal below a minute. A missing or
+ * negative span shows a dash.
+ */
 export function formatDuration(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return EMPTY
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  const seconds = ms / 1000
-  if (seconds < 10) return `${Number(seconds.toFixed(1))}s`
-  if (Math.round(seconds) < 60) return `${Math.round(seconds)}s`
-  return formatElapsedSeconds(seconds)
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return EMPTY
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`
+  const seconds = Number((ms / 1000).toFixed(1))
+  if (seconds < 60) return `${seconds} s`
+  return formatElapsedSeconds(ms / 1000)
 }
 
-/** A duration in whole seconds: `45s`, `2m 5s`, `1h 2m`. */
+/** The same format for a span counted in seconds: `45 s`, `2m 05s`, `1h 02m`. */
 export function formatSeconds(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds)) return EMPTY
-  if (seconds < 60) return `${Math.round(seconds)}s`
-  return formatLongSeconds(seconds)
+  return formatDuration(seconds * 1000)
 }
 
 /** `Mar 4, 09:15 AM`, or with `seconds` `Mar 4, 09:15:07 AM`. */

@@ -47,12 +47,12 @@ The error rate and latency need the engine's metrics, which only
 
 ## Read the readiness audit
 
-Each finding under **Readiness audit** is a coloured note with a name, a
-sentence explaining it, its status (**Pass**, **Needs change**, **Blocked**, or
-**Review**) and its category (such as membership, monitoring or backup). The
+Each finding under **Readiness audit** with the status **Pass**, **Needs
+change** or **Blocked** is a coloured note with a sentence explaining it. The
 overall verdict, such as **Production ready** or **Needs change**, sits to the
 right of the heading. **Review** findings are things LakeSpace cannot prove from
-inside the engine, such as backup restore; check them separately.
+inside the engine, such as backup restore. They are listed together in one card,
+**Check these separately**.
 
 **Gateway serving** shows whether the engine answers, and **Gateway metrics**
 whether its metrics can be read, which takes `ACCOUNTADMIN`. **Gateway

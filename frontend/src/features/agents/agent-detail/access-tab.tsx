@@ -5,11 +5,13 @@ import {
   Brain,
   CheckCircle2,
   Plus,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/empty-state";
 import { StateBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -144,7 +146,7 @@ export function AgentAccessTab({
         </div>
         <div className="flex items-center gap-2">
           <Button onClick={() => setAddOpen(true)}>
-            <Plus className="size-4" />
+            <Plus />
             Add role
           </Button>
         </div>
@@ -159,9 +161,11 @@ export function AgentAccessTab({
       {rolesQuery.isLoading ? (
         <Skeleton className="h-48 w-full" />
       ) : roles.length === 0 ? (
-        <div className="rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-          No roles yet. Add a role to grant access to this agent.
-        </div>
+        <EmptyState
+          icon={ShieldCheck}
+          title="No roles yet"
+          description="Only roles added here can see and use this agent."
+        />
       ) : (
         <div className="divide-y rounded-2xl border">
           {roles.map((role) => {
@@ -195,12 +199,13 @@ export function AgentAccessTab({
                         : hasSemanticViews && !role.verified ? "Verify access again" : "Verify"}
                     </Button>
                     <Button
-                      size="icon"
+                      size="icon-sm"
                       variant="ghost"
+                      className="max-sm:size-11"
                       onClick={() => removeRole.mutate(role.role_name)}
                       aria-label={`Remove ${role.role_name}`}
                     >
-                      <Trash2 className="size-4" />
+                      <Trash2 />
                     </Button>
                   </div>
                 </div>
@@ -268,8 +273,8 @@ export function AgentAccessTab({
                         {gaps.length > 0 ? (
                           <Button
                             variant="ghost"
-                            size="icon"
-                            className="size-11 sm:size-8"
+                            size="icon-sm"
+                            className="max-sm:size-11"
                             aria-label="Ask Astro to grant missing access"
                             title="Ask Astro to grant missing access"
                             onClick={() =>
@@ -282,20 +287,20 @@ export function AgentAccessTab({
                               )
                             }
                           >
-                            <Brain aria-hidden="true" className="size-4" />
+                            <Brain aria-hidden="true" />
                           </Button>
                         ) : null}
                         <Button
                           variant="ghost"
-                          size="icon"
-                          className="size-11 sm:size-8"
+                          size="icon-sm"
+                          className="max-sm:size-11"
                           onClick={() => {
                             setResult(null);
                             setVerifyError(null);
                           }}
                           aria-label="Dismiss verification result"
                         >
-                          <X className="size-4" />
+                          <X />
                         </Button>
                       </div>
                     </div>

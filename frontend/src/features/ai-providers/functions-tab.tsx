@@ -620,10 +620,13 @@ export function FunctionsTab() {
         description='Each alias maps a function to a provider and model. SQL uses the default alias unless a query names another.'
         className='mt-2'
         right={
-          <Button variant='ghost' onClick={handleRegisterUDFs} disabled={registering}>
-            {registering ? <Loader2 className='animate-spin' /> : <RefreshCw />}
-            Register all
-          </Button>
+          // The warning callout above already offers Register all after a failure.
+          failedCount > 0 ? undefined : (
+            <Button variant='ghost' onClick={handleRegisterUDFs} disabled={registering}>
+              {registering ? <Loader2 className='animate-spin' /> : <RefreshCw />}
+              Register all
+            </Button>
+          )
         }
       />
 

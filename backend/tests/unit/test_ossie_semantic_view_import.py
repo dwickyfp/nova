@@ -242,22 +242,22 @@ def test_a_sql_caller_sees_the_warnings_after_the_status():
     ("tpcds.public.store_sales", "tpcds"),  # an Ossie source: database.schema.table
     ("sales_db.orders", "sales_db"),
 ])
-async def test_the_source_check_plans_the_read_in_the_sources_database(
+async def test_the_source_check_asks_the_engine_about_the_source(
     monkeypatch, source, database,
 ):
-    from types import SimpleNamespace
-
+    """Two- and three-part sources are asked of SHOW EFFECTIVE ACCESS as
+    written; no query runs as the user (QA D14)."""
     from app.modules.access_control.service import access_control_service
 
-    monkeypatch.setattr(access_control_service, "effective_access",
-                        AsyncMock(return_value={"object_access": {"SELECT"}}))
-    planned = AsyncMock(return_value=SimpleNamespace(error=None))
+    effective = AsyncMock(return_value={"object_access": {"SELECT"}})
+    monkeypatch.setattr(access_control_service, "effective_access", effective)
+    planned = AsyncMock()
     monkeypatch.setattr(module.query_service, "execute", planned)
     user = {**_user(), "session_id": f"s-{source}"}
     assert await SemanticViewService._source_access({"datasets": [{"source": source}]}, user)
-    assert planned.await_args.kwargs["database"] == database
-    quoted = ".".join(f"`{part}`" for part in source.split("."))
-    assert planned.await_args.kwargs["sql"] == f"EXPLAIN SELECT * FROM {quoted} LIMIT 1"
+    assert effective.await_args.kwargs["resource"] == source
+    assert source.split(".")[0] == database
+    planned.assert_not_awaited()
 
 
 async def test_a_missing_schema_is_named_as_missing(monkeypatch):

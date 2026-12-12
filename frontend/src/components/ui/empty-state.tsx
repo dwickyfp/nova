@@ -47,10 +47,13 @@ function EmptyState({
           <Icon className='size-[18px]' />
         </span>
       ) : null}
-      <div className='flex max-w-[280px] flex-col items-center gap-0.5'>
-        <p className='type-title-section text-foreground'>{title}</p>
+      {/* The frame's 360 wide state less its 16 px sides. A one-line cause
+          stays one line; a longer one wraps into even lines, not a ragged
+          third word on its own. */}
+      <div className='flex max-w-[328px] flex-col items-center gap-0.5'>
+        <p className='type-title-section text-balance text-foreground'>{title}</p>
         {description ? (
-          <p className='max-w-[260px] type-caption text-muted-foreground'>
+          <p className='type-caption text-balance text-muted-foreground'>
             {description}
           </p>
         ) : null}

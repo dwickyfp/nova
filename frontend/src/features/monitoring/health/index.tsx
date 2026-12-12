@@ -32,6 +32,7 @@ import {
 import {
   Callout,
   type CalloutTone,
+  LakeCard,
   LakeEmpty,
   LakePage,
   SectionHeading,
@@ -507,24 +508,44 @@ export function MonitoringHealth() {
           </p>
         ) : (
           <div className="flex flex-col gap-2">
-            {findings.map((finding, index) => (
-              <Callout
-                key={`${finding.category}-${finding.name}-${index}`}
-                tone={FINDING_CALLOUT[finding.status]}
-                role="group"
-              >
-                <span className="sr-only">
-                  {FINDING_LABEL[finding.status]}: {finding.name}.{" "}
-                </span>
-                {finding.detail || finding.name}
-              </Callout>
-            ))}
+            {findings
+              .filter((finding) => finding.status !== "REVIEW")
+              .map((finding, index) => (
+                <Callout
+                  key={`${finding.category}-${finding.name}-${index}`}
+                  tone={FINDING_CALLOUT[finding.status]}
+                  role="group"
+                >
+                  <span className="sr-only">
+                    {FINDING_LABEL[finding.status]}: {finding.name}.{" "}
+                  </span>
+                  {finding.detail || finding.name}
+                </Callout>
+              ))}
+            {/* Review gates are one card of plain rows, not a wall of tinted
+                callouts: they are to-dos outside LakeSpace, not alarms. */}
             {findings.some((finding) => finding.status === "REVIEW") && (
-              <p className="type-caption text-muted-foreground">
-                Review gates are things LakeSpace cannot prove from inside the
-                engine, such as backup restore, failure domains and alert
-                delivery. Check them separately.
-              </p>
+              <LakeCard
+                title="Check these separately"
+                description="LakeSpace cannot prove these from inside the engine."
+                className="gap-2"
+              >
+                <ul className="flex flex-col">
+                  {findings
+                    .filter((finding) => finding.status === "REVIEW")
+                    .map((finding, index) => (
+                      <li
+                        key={`${finding.category}-${finding.name}-${index}`}
+                        className="flex min-h-[34px] items-center gap-2 border-t border-divider py-2 type-body text-ink-secondary"
+                      >
+                        <span className="sr-only">
+                          {FINDING_LABEL[finding.status]}: {finding.name}.{" "}
+                        </span>
+                        {finding.detail || finding.name}
+                      </li>
+                    ))}
+                </ul>
+              </LakeCard>
             )}
           </div>
         )}

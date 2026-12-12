@@ -130,6 +130,33 @@ describe('AddConnectionDialog', () => {
     await expect.element(page.getByLabelText('Account', { exact: true })).not.toBeInTheDocument()
   })
 
+  it('shows the server error in the dialog and keeps it open', async () => {
+    const { ApiError } = await import('@/lib/api-client')
+    createConnection.mockRejectedValue(
+      new ApiError(400, 'The gateway could not verify the PostgreSQL connection', {})
+    )
+    const onOpenChange = vi.fn()
+    await render(<AddConnectionDialog open onOpenChange={onOpenChange} />)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByLabelText('Name', { exact: true }).fill('qa_conn_pg')
+    await page.getByLabelText('Host', { exact: true }).fill('qa-unreachable.invalid')
+    await page.getByLabelText('Database', { exact: true }).fill('qa_db')
+    await page.getByLabelText('Username', { exact: true }).fill('reader')
+    await page.getByLabelText('Password', { exact: true }).fill('pw')
+    await page.getByRole('button', { name: 'Add connection' }).click()
+    await expect
+      .element(page.getByRole('alert'))
+      .toHaveTextContent(
+        'Could not add the connection: The gateway could not verify the PostgreSQL connection'
+      )
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    expect(toast.success).not.toHaveBeenCalled()
+    createConnection.mockResolvedValue(connection({ name: 'qa_conn_pg' }))
+    await page.getByRole('button', { name: 'Add connection' }).click()
+    await expect.element(page.getByRole('alert')).not.toBeInTheDocument()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   it('keeps Add disabled until the name is a valid identifier', async () => {
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
     await page.getByRole('button', { name: 'Continue' }).click()

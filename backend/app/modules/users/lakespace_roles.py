@@ -19,18 +19,30 @@ session: ``SHOW GRANTS TO ROLE`` lists them with live names, and ``GRANT`` and
 response shapes are the Access Control ones, read with the LakeSpace meaning: the
 catalog is the LakeSpace database, the database is the schema, and the object
 name is the object.
+
+Models are not engine objects (decision B, 2026-12-11): a grant on one model
+is written to the store directly, keyed by the ML registry's model ID, in the
+administrator's metadata transaction (``grant_object_privilege`` checks the
+administrator again and audits it), and the ML API checks it
+(``access_control.model_access``). ``SHOW GRANTS TO ROLE`` leaves such grants
+out, as it leaves out any object the engine catalog does not have, so they
+are listed from the store with the model's name. ALL and FUTURE MODELS go
+through the engine like the other kinds.
 """
 
 from __future__ import annotations
 
 import re
 from typing import Any
+from uuid import UUID
 
 from app.core.exceptions import LakeSpaceException
 from app.core.metadata_runtime import metadata_db
 from app.modules.access_control.policy_store import LakeSpacePolicyRepository
 from app.modules.access_control.security_context import SecurityContext
+from app.modules.auth.session_roles import role_change, users_reaching
 from app.modules.auth.user_store import LakeSpaceUserRepository
+from app.modules.ml_engine.metadata_repository import MLMetadataRepository
 from app.sql_frontend.engine.assertion import fold_role
 
 #: Roles the store protects: built in, never dropped, nothing revoked from them.
@@ -62,6 +74,8 @@ def _flags(name: str, built_in: bool) -> dict[str, bool]:
 _OBJECT_SCOPES = ("TABLE", "VIEW", "STREAM", "DYNAMIC TABLE", "STAGE", "TASK", "PIPE")
 #: Kinds whose objects a grant by name covers (``ALL`` and ``FUTURE``).
 _SCOPE_KINDS = ("TABLE", "VIEW", "STREAM", "TASK", "STAGE", "PIPE", "MODEL")
+#: Privileges a model takes (the store's ``policy_store_privilege_valid``).
+_MODEL_PRIVILEGES = ("USAGE", "ALL")
 _PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
 _PRIVILEGE = re.compile(r"[A-Za-z]+( [A-Za-z]+)*")
 
@@ -103,6 +117,35 @@ def _privilege(row: dict[str, Any]) -> dict[str, Any]:
         "POLICY_NAME": None,
         "AUTHORIZATION_PROVIDER": "LakeSpace",
     }
+
+
+def _model_privilege(role: str, privilege: str, grant_option: bool,
+                     model: dict[str, Any]) -> dict[str, Any]:
+    """A store grant on one model in the shape of :func:`_privilege`."""
+    return {
+        "GRANTEE": role,
+        "OBJECT_CATALOG": model.get("database_name") or "",
+        "OBJECT_DATABASE": model.get("schema_name") or "",
+        "OBJECT_NAME": model.get("model_name") or "",
+        "OBJECT_TYPE": "MODEL",
+        "MODEL_ID": str(model["model_id"]),
+        "PRIVILEGE_TYPE": privilege,
+        "IS_GRANTABLE": "YES" if grant_option else "NO",
+        "POLICY_NAME": None,
+        "AUTHORIZATION_PROVIDER": "LakeSpace",
+    }
+
+
+def _model_statement(grant: bool, role: str, privilege: str, model: dict[str, Any],
+                     grant_option: bool) -> str:
+    """The grant as LakeSpace SQL would name it, for the response and the form."""
+    names = [model.get("database_name"), model.get("schema_name"), model.get("model_name")]
+    target = ".".join(_ident(n, "name") for n in names if n)
+    name = _ident(role, "role")
+    if grant:
+        option = " WITH GRANT OPTION" if grant_option else ""
+        return f"GRANT {privilege} ON MODEL {target} TO ROLE {name}{option}"
+    return f"REVOKE {privilege} ON MODEL {target} FROM ROLE {name}"
 
 
 def _grant_text(p: dict[str, Any]) -> str:
@@ -191,11 +234,26 @@ class LakeSpaceRoleAdmin:
         name = _name(role)
         if name == _PROTECTED:
             raise PermissionError("ACCOUNTADMIN is immutable")
-        async with metadata_db().transaction(actor) as connection:
+        # The store refuses to drop a role a user holds. Roles that inherit it
+        # lose it, so their holders' open sessions re-read their roles.
+        async with (
+            role_change(actor) as roles_changed,
+            metadata_db().transaction(actor) as connection,
+        ):
             policy = LakeSpacePolicyRepository(connection, actor)
             current = {r.name: r for r in (await policy.roles()).roles}.get(name)
             if current is None:
                 raise RoleAdminError(f"Role '{name}' does not exist")
+            # Say so before the store's own refusal, which names only a constraint.
+            holders = await LakeSpaceUserRepository(connection, actor).role_holders(name)
+            if holders:
+                shown = ", ".join(sorted(holders)[:5]) + (", ..." if len(holders) > 5 else "")
+                raise RoleAdminError(
+                    f"Role '{name}' is still granted to {len(holders)} "
+                    f"user{'s' if len(holders) != 1 else ''} ({shown}). "
+                    "Revoke it from them first."
+                )
+            await roles_changed.affect(await users_reaching(connection, actor, name))
             await policy.drop_role(name, expected_revision=current.revision)
 
     async def members(self, actor: SecurityContext, role: str) -> dict[str, Any]:
@@ -228,7 +286,28 @@ class LakeSpaceRoleAdmin:
                 rows = await cursor.fetchall()
         except LakeSpaceException as e:
             raise _engine_refusal(e) from e
-        return [_privilege(row) for row in rows]
+        return [_privilege(row) for row in rows] + await self._model_privileges(
+            actor, _name(role))
+
+    @staticmethod
+    async def _model_privileges(actor: SecurityContext, role: str) -> list[dict[str, Any]]:
+        """The grants on single models to ``role`` from the store, named from
+        the ML registry; a grant on a model that no longer exists is left out."""
+        async with metadata_db().transaction(actor, read_only=True) as connection:
+            grants = [
+                g for g in (await LakeSpacePolicyRepository(connection, actor).grants()).grants
+                if g.scope == "object" and g.object_kind == "model" and g.grantee_role == role
+                and g.object_id is not None
+            ]
+            models = {
+                str(row["model_id"]): row
+                for row in await MLMetadataRepository(connection, actor).models_by_id(
+                    sorted({str(g.object_id) for g in grants}))
+            }
+        return [
+            _model_privilege(role, g.privilege, g.grant_option, models[str(g.object_id)])
+            for g in grants if str(g.object_id) in models
+        ]
 
     async def databases(self, actor: SecurityContext) -> list[str]:
         """The databases the caller's engine session shows (``SHOW DATABASES``),
@@ -260,6 +339,8 @@ class LakeSpaceRoleAdmin:
         revoked from ``accountadmin`` here."""
         if _name(role) == _PROTECTED:
             raise PermissionError("ACCOUNTADMIN privileges are immutable")
+        if change.scope == "MODEL":
+            return await self._change_model_privilege(actor, _name(role), change, grant=grant)
         statement = privilege_statement(grant, role, change)
         try:
             async with _caller_session(actor) as session, session.cursor() as cursor:
@@ -267,6 +348,51 @@ class LakeSpaceRoleAdmin:
         except LakeSpaceException as e:
             raise _engine_refusal(e) from e
         return statement
+
+    @staticmethod
+    async def _change_model_privilege(
+        actor: SecurityContext, role: str, change: Any, *, grant: bool
+    ) -> str:
+        """``USAGE`` on one model, written to the store by model ID. The model
+        is named by its ID, or by name in its database (and schema); a name
+        several owners use there is refused, and a revoke by name picks the
+        one model the role holds the privilege on."""
+        privilege = " ".join(change.privilege.split()).upper()
+        if privilege not in _MODEL_PRIVILEGES:
+            raise RoleAdminError("A model takes USAGE")
+        reference = (change.object_name or "").strip()
+        if not reference:
+            raise RoleAdminError("A model name or ID is required")
+        async with metadata_db().transaction(actor) as connection:
+            policy = LakeSpacePolicyRepository(connection, actor)
+            models = await MLMetadataRepository(connection, actor).models_matching(
+                reference, database=(change.catalog or "").strip() or None,
+                schema=(change.database or "").strip() or None)
+            if not grant and len(models) > 1:
+                held = {
+                    str(g.object_id) for g in (await policy.grants()).grants
+                    if g.scope == "object" and g.object_kind == "model"
+                    and g.grantee_role == role and g.privilege == privilege
+                }
+                models = [m for m in models if str(m["model_id"]) in held] or models
+            if not models:
+                raise RoleAdminError("The model does not exist")
+            if len(models) > 1:
+                raise RoleAdminError(
+                    "Several people have a model of this name there; name the model by its ID")
+            model = models[0]
+            try:
+                model_id = UUID(str(model["model_id"]))
+            except ValueError:
+                raise RoleAdminError(
+                    "This model was imported without an ID that can be granted; "
+                    "only its owner can use it") from None
+            if grant:
+                await policy.grant_on_object(
+                    model_id, "model", privilege, role, grant_option=change.with_grant_option)
+            else:
+                await policy.revoke_on_object(model_id, privilege, role)
+        return _model_statement(grant, role, privilege, model, change.with_grant_option)
 
     async def detail(self, actor: SecurityContext, role: str) -> dict[str, Any]:
         name = _name(role)
@@ -304,10 +430,16 @@ class LakeSpaceRoleAdmin:
         self, actor: SecurityContext, role: str, *, member_type: str, member: str
     ) -> None:
         name = _name(role)
-        async with metadata_db().transaction(actor) as connection:
+        # The users who lose the role, directly or through the hierarchy, have
+        # their open sessions re-read their roles once the change commits.
+        async with (
+            role_change(actor) as roles_changed,
+            metadata_db().transaction(actor) as connection,
+        ):
             if member_type == "user":
                 if name == _PROTECTED:
                     raise PermissionError("ACCOUNTADMIN membership cannot be revoked here")
+                await roles_changed.affect([member.strip()])
                 if not await LakeSpaceUserRepository(connection, actor).revoke_role(
                     member.strip(), name
                 ):
@@ -316,6 +448,7 @@ class LakeSpaceRoleAdmin:
             child = _name(member)
             if _PROTECTED in {name, child}:
                 raise PermissionError("ACCOUNTADMIN hierarchy is immutable")
+            await roles_changed.affect(await users_reaching(connection, actor, name))
             if not await LakeSpacePolicyRepository(connection, actor).revoke_role(child, name):
                 raise RoleAdminError(f"Role '{name}' does not inherit role '{child}'")
 

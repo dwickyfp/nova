@@ -157,6 +157,7 @@ AS SELECT order_id, amount FROM orders;
 ```sql
 SHOW SCHEMAS IN DATABASE lake;
 SHOW TABLES;
+SHOW TABLES IN lake.sql_demo;
 SHOW TABLES LIKE 'order%';
 SHOW COLUMNS IN TABLE orders;
 ```
@@ -224,6 +225,10 @@ every table in it:
 ```sql no-run
 DROP SCHEMA lake.sql_demo CASCADE;
 ```
+
+To remove a whole database you created, with every schema in it, use
+`DROP DATABASE`; see
+[Drop a database](/docs/data/iceberg-catalogs#drop-a-database).
 
 ## Limits and errors
 

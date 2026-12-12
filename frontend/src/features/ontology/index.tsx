@@ -194,7 +194,8 @@ export function BusinessOntology({
   ) : graph.data.concepts.length === 0 ? (
     <div className='flex flex-col gap-4 border-t border-border p-5'>
       <EmptyState icon={Network} title='No concepts yet'
-        description='Propose a concept, or start from a Semantic View under List, then Overview.' />
+        description='Propose a concept, or draft concepts from a semantic view.'
+        action={<Button variant='outline' onClick={() => { setView('list'); change('concepts') }}>Open the list</Button>} />
     </div>
   ) : (
     <GraphCanvas graph={graph.data} focusId={focus?.id ?? null} onFocus={(id) => openConcept(id)} view={view}

@@ -31,7 +31,10 @@ async fn notice(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Option<St
 /// the role that made it creates a schema and a table there, writes rows
 /// and reads them back; the database is recorded `ready` and served again
 /// after a restart; a repeated create is `LAKESPACE_OBJECT_EXISTS` (a
-/// notice with `IF NOT EXISTS`), and dropping it is refused. Without an
+/// notice with `IF NOT EXISTS`). `DROP DATABASE` refuses it while it holds
+/// a table (`RESTRICT`) and to a role that did not make it; `CASCADE`
+/// removes its record and its Polaris catalog, and the name can be taken
+/// again by an empty database. A configured database is not dropped. Without an
 /// internal catalog configured, `CREATE DATABASE` is refused with a
 /// message that says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -159,7 +162,13 @@ async fn create_database_makes_an_internal_database_its_role_builds_in() {
     let writer = lakespace_iceberg::catalog::connect(&own(&write.credential))
         .await
         .unwrap();
-    assert!(writer.list_namespaces(None).await.unwrap().is_empty());
+    // NSQL-NAME-003: it holds schema `public` and nothing else.
+    let namespaces = writer.list_namespaces(None).await.unwrap();
+    assert_eq!(
+        namespaces,
+        [NamespaceIdent::new("public".into())],
+        "{namespaces:?}"
+    );
 
     // Its maker builds in it: a schema, a table, rows, and reads them back.
     query(&mut cy, &format!("create schema {schema}"))
@@ -212,8 +221,9 @@ async fn create_database_makes_an_internal_database_its_role_builds_in() {
         refused(&mut cy, &format!("create database {lake}")).await,
         ErrorCode::ObjectExists
     );
+    // The configured database is not dropped in SQL.
     assert_eq!(
-        refused(&mut cy, &format!("drop database {db}")).await,
+        refused(&mut cy, &format!("drop database {lake}")).await,
         ErrorCode::FeatureUnsupported
     );
 
@@ -247,7 +257,54 @@ async fn create_database_makes_an_internal_database_its_role_builds_in() {
     cy.handshake("cy", "pw").await.unwrap();
     assert_eq!(query(&mut cy, &select).await, Ok(vec!["2|29.5".into()]));
 
-    query(&mut cy, &format!("drop table {table}"))
+    // DROP DATABASE: RESTRICT (the default) refuses while it holds a
+    // table, a role that did not create it may not, CASCADE drops it.
+    assert_eq!(
+        refused(&mut cy, &format!("drop database {db}")).await,
+        ErrorCode::DependentObjects
+    );
+    assert_eq!(query(&mut cy, &select).await, Ok(vec!["2|29.5".into()]));
+    let mut bob = client(&address).await;
+    bob.handshake("bob", "pw").await.unwrap();
+    assert_eq!(
+        refused(&mut bob, &format!("drop database {db} cascade")).await,
+        ErrorCode::PermissionDenied
+    );
+    query(&mut cy, &format!("drop database {db} cascade"))
+        .await
+        .unwrap();
+    // Its record and its Polaris catalog are gone, and so is the database.
+    let left = pg
+        .query(
+            "SELECT state FROM lakespace_engine.internal_databases WHERE database_name = $1",
+            &[&db],
+        )
+        .await
+        .unwrap();
+    assert!(left.is_empty());
+    let gone = match lakespace_iceberg::catalog::connect(&own(&write.credential)).await {
+        Err(_) => true,
+        Ok(catalog) => catalog.list_namespaces(None).await.is_err(),
+    };
+    assert!(gone, "the catalog of {db} is still served");
+    assert!(
+        notice(&mut cy, &format!("drop database if exists {db}"))
+            .await
+            .unwrap()
+            .contains("does not exist")
+    );
+    // The name can be taken again, and the new database is empty.
+    assert_eq!(
+        notice(&mut cy, &format!("create database {db}")).await,
+        None
+    );
+    assert_eq!(
+        query(&mut cy, &format!("show schemas in database {db}"))
+            .await
+            .map(|rows| rows.iter().any(|r| r.starts_with("sales|"))),
+        Ok(false)
+    );
+    query(&mut cy, &format!("drop database {db}"))
         .await
         .unwrap();
     std::fs::remove_dir_all(dir).ok();

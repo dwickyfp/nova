@@ -73,26 +73,26 @@ function ImproveWorkspace({
         className="max-w-full shrink-0 self-start overflow-x-auto [scrollbar-width:none]"
         indicatorVariant="underline"
       >
-        <TabsTrigger value="overview" className="min-h-11">
+        <TabsTrigger value="overview" className="max-sm:min-h-11">
           Overview
         </TabsTrigger>
-        <TabsTrigger value="quality" className="min-h-11">
+        <TabsTrigger value="quality" className="max-sm:min-h-11">
           Tests
         </TabsTrigger>
-        <TabsTrigger value="readiness" className="min-h-11">
+        <TabsTrigger value="readiness" className="max-sm:min-h-11">
           Data check
         </TabsTrigger>
-        <TabsTrigger value="harness" className="min-h-11">
+        <TabsTrigger value="harness" className="max-sm:min-h-11">
           Behavior rules
         </TabsTrigger>
-        <TabsTrigger value="knowledge" className="min-h-11">
+        <TabsTrigger value="knowledge" className="max-sm:min-h-11">
           Knowledge
         </TabsTrigger>
-        <TabsTrigger value="suggestions" className="min-h-11">
+        <TabsTrigger value="suggestions" className="max-sm:min-h-11">
           Suggestions
         </TabsTrigger>
       </TabsList>
-      <div className="mt-6 min-h-0 flex-1 overflow-y-auto">
+      <div className="mt-5 min-h-0 flex-1 overflow-y-auto">
       <TabsContent value="overview" className="min-w-0">
         <ImproveOverview
           agentId={agentId}
@@ -100,17 +100,17 @@ function ImproveWorkspace({
           onOpenConfiguration={onOpenConfiguration}
         />
       </TabsContent>
-      <TabsContent value="quality" className="min-w-0 max-w-4xl space-y-8">
+      <TabsContent value="quality" className="min-w-0 max-w-4xl space-y-6">
         <AgentQualityTab agentId={agentId} onInspectTrace={onInspectTrace} />
       </TabsContent>
-      <TabsContent value="readiness" className="min-w-0 max-w-4xl space-y-8">
+      <TabsContent value="readiness" className="min-w-0 max-w-4xl space-y-6">
         <Intro>
           Checks on the business data this agent reads. Each fix helps it
           understand the words people use; make them in the Semantic View.
         </Intro>
         <Readiness agentId={agentId} />
       </TabsContent>
-      <TabsContent value="harness" className="min-w-0 max-w-4xl space-y-8">
+      <TabsContent value="harness" className="min-w-0 max-w-4xl space-y-6">
         <Intro>
           How the agent works: rules it always follows, tips for each tool, and
           safety rules that stop certain actions. Changes are saved as a draft
@@ -118,7 +118,7 @@ function ImproveWorkspace({
         </Intro>
         <AgentHarnessTab agentId={agentId} />
       </TabsContent>
-      <TabsContent value="knowledge" className="min-w-0 max-w-4xl space-y-8">
+      <TabsContent value="knowledge" className="min-w-0 max-w-4xl space-y-6">
         <Intro>
           What the agent has learned from your conversations, and answers people
           liked that you can approve so the same question gets the same answer.
@@ -151,7 +151,7 @@ function ImproveWorkspace({
         />
         <Candidates agentId={agentId} />
       </TabsContent>
-      <TabsContent value="suggestions" className="min-w-0 max-w-4xl space-y-8">
+      <TabsContent value="suggestions" className="min-w-0 max-w-4xl space-y-6">
         <Intro>
           Fixes LakeSpace proposes from failed tests, and signals from real use such
           as disliked answers. A fix you accept becomes a draft you test first.

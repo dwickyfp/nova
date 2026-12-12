@@ -1,6 +1,6 @@
 //! Discovery (grammar/ddl.md §7): `information_schema`, `SHOW <kinds>` and
 //! `DESCRIBE TABLE | VIEW` show what the active role may read, nothing more
-//! (NSQL-SHOW-001, NSQL-SHOW-002, NSQL-SHOW-003, NSQL-SHOW-005).
+//! (NSQL-SHOW-001, NSQL-SHOW-002, NSQL-SHOW-003, NSQL-SHOW-004, NSQL-SHOW-005).
 
 use std::sync::Arc;
 
@@ -411,7 +411,9 @@ async fn nsql_show_005_describe_returns_one_row_per_column_body() {
     assert_eq!(e.code, ErrorCode::FeatureUnsupported);
 }
 
-async fn discovery_shows_only_what_the_role_may_read_body() {
+/// NSQL-SHOW-004: `SHOW` and `information_schema` list only what the
+/// active role may see.
+async fn nsql_show_004_show_lists_only_what_the_role_may_see_body() {
     let mut s = session("analyst").await;
     let (_, databases) = rows(&mut s, "show databases").await.unwrap();
     assert_eq!(
@@ -514,6 +516,6 @@ fn nsql_show_005_describe_returns_one_row_per_column() {
 }
 
 #[test]
-fn discovery_shows_only_what_the_role_may_read() {
-    big(discovery_shows_only_what_the_role_may_read_body());
+fn nsql_show_004_show_lists_only_what_the_role_may_see() {
+    big(nsql_show_004_show_lists_only_what_the_role_may_see_body());
 }

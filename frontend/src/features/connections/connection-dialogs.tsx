@@ -275,6 +275,7 @@ export function AddConnectionDialog({
   const [secretRef, setSecretRef] = useState('')
   const [comment, setComment] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
   const [step, setStep] = useState<1 | 2>(1)
 
   // A source picked before opening ("Add another source") skips the type step.
@@ -296,6 +297,7 @@ export function AddConnectionDialog({
       setPassword('')
       setSecretRef('')
       setComment('')
+      setCreateError(null)
     }
   }, [open])
 
@@ -310,6 +312,7 @@ export function AddConnectionDialog({
   const handleCreate = async () => {
     if (!ready) return
     setSubmitting(true)
+    setCreateError(null)
     try {
       const base = {
         name: name.trim(),
@@ -328,7 +331,8 @@ export function AddConnectionDialog({
       onOpenChange(false)
       onCreated?.(created)
     } catch (err) {
-      toast.error(errorMessage(err, 'Could not add the connection'))
+      // Shown in the dialog, which stays open so the details can be corrected.
+      setCreateError(errorMessage(err, 'Check the details and try again.'))
     } finally {
       setSubmitting(false)
     }
@@ -440,6 +444,14 @@ export function AddConnectionDialog({
           <p className='rounded-xl bg-subtle px-3 py-2.5 type-caption text-ink-secondary'>
             Use an account that can only read. Access to each table is still decided by the access policies of the person querying it.
           </p>
+          {createError ? (
+            <p
+              role='alert'
+              className='rounded-md bg-status-danger-bg px-2.5 py-2 type-caption text-status-danger'
+            >
+              Could not add the connection: {createError}
+            </p>
+          ) : null}
         </div>
         )}
         <DialogFooter>
@@ -452,7 +464,13 @@ export function AddConnectionDialog({
             </>
           ) : (
             <>
-              <Button variant='ghost' onClick={() => setStep(1)}>
+              <Button
+                variant='ghost'
+                onClick={() => {
+                  setCreateError(null)
+                  setStep(1)
+                }}
+              >
                 Back
               </Button>
               <Button onClick={handleCreate} disabled={!ready || submitting}>

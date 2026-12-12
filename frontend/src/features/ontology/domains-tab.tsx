@@ -49,7 +49,7 @@ export function DomainsTab() {
           A domain owns its concepts. Its steward roles approve changes; its reader roles decide
           who sees the concepts.
         </p>
-        {isAdmin ? <Button onClick={() => setEditing('new')}>New domain</Button> : null}
+        {isAdmin ? <Button variant='outline' onClick={() => setEditing('new')}>New domain</Button> : null}
       </div>
 
       {domains.isLoading ? (
@@ -68,10 +68,9 @@ export function DomainsTab() {
           title='No domains you can see'
           description={
             isAdmin
-              ? 'Create a domain such as Finance and name the StarRocks roles that steward it.'
+              ? 'Create a domain such as Finance and name the roles that steward it.'
               : 'ACCOUNTADMIN creates domains and names the roles that steward and read them.'
           }
-          action={isAdmin ? <Button onClick={() => setEditing('new')}>New domain</Button> : undefined}
         />
       ) : (
         <div className='overflow-x-auto rounded-md border'>
@@ -188,8 +187,8 @@ function DomainForm({
       <DialogHeader>
         <DialogTitle>{domain ? `Edit ${domain.qualified_path}` : 'New domain'}</DialogTitle>
         <DialogDescription>
-          Roles are StarRocks roles. A steward approves while that role is active. Seeing a
-          concept never grants access to the data behind it.
+          A steward approves while that role is active. Seeing a concept never grants access to
+          the data behind it.
         </DialogDescription>
       </DialogHeader>
       <div className='grid gap-4'>

@@ -236,16 +236,20 @@ async def test_pinned_permissions_are_rechecked_after_revocation(release_access)
     assert not await access.has_verified_access(state.agent, role_name="analyst", user=USER)
 
 
-async def test_pinned_access_denies_engine_revocation_even_when_policy_read_allows(release_access):
+async def test_pinned_access_follows_the_engines_effective_access(release_access):
+    """The engine's SHOW EFFECTIVE ACCESS is the check of a Semantic View's
+    sources: when it no longer lists SELECT, access is denied. No query runs as
+    the user for it, so nothing reaches their query history (QA D14)."""
     state = release_access
     verified = await access.access_fingerprint(state.agent)
     state.grants.return_value = [{"role_name": "analyst", "verified_fingerprint": verified}]
     assert await access.has_verified_access(state.agent, role_name="analyst", user=USER)
 
-    state.query.return_value.error = "permission denied"
+    state.allowed.discard("sales.orders")
 
     assert not (await _verify(state.agent))[0].granted
     assert not await access.has_verified_access(state.agent, role_name="analyst", user=USER)
+    state.query.assert_not_awaited()
 
 
 async def test_pinned_access_rechecks_entity_authorization(release_access, monkeypatch):

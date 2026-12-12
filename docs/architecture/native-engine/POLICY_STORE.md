@@ -70,7 +70,10 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   `lakespace_role`; a hierarchy edge is recorded under its grantee).
 - **Callers.** Administrators (active role `accountadmin`, `securityadmin`,
   `user_admin` or `security_admin`) on the web login change roles, through
-  the functions only: no login has a grant on the tables. The engine's policy
+  the functions only: no login has a grant on the tables. The gateway's
+  `GRANT ROLE` and `REVOKE ROLE` reach the hierarchy through
+  `change_role_grant` on the engine's login ([Roles granted in
+  SQL](#roles-granted-in-sql-0136)). The engine's policy
   reader, the SERVICE actor `lakespace-policy` on the engine's own login
   (`lakespace_meta_engine`, 0080), may call `policy_store_roles()` and read the
   store revision, and nothing else.
@@ -287,6 +290,71 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 `test_metadata_lakespace_users_admin.py` on PG17, and
 `backend/tests/unit/test_users_lakespace_roles.py`.
 
+## Model grants in the ML API (0135)
+
+Decision B (docs/roadmap/DECISIONS_2026-12-11.md), built 2026-12-12. Models
+are trained, stored and scored by the app; the gateway has no model object,
+so it grants nothing with a model grant. The app's ML API checks them.
+
+- **What the store holds.** `USAGE` (or `ALL`) on one model is a grant on
+  object kind `model` keyed by the ML registry's model ID
+  (`lakespace_object_privileges`); `ALL` or `FUTURE MODELS IN DATABASE` or
+  `IN SCHEMA` is a grant by name (`lakespace_scope_privileges`). The latter
+  is written by the gateway's `GRANT`; the former by the users router's role
+  privileges (`LakeSpaceRoleAdmin`, scope `MODEL`), which names the model by
+  ID, or by name in its database (and schema) when one owner has that name
+  there, and calls `grant_object_privilege` / `revoke_object_privilege` in
+  the administrator's own metadata transaction. Those functions check the
+  administrator and audit the change. A model imported with an ID that is
+  not a UUID cannot be granted. The role's privilege list adds these grants
+  from `policy_store_privileges()`, named from the registry, because
+  `SHOW GRANTS TO ROLE` leaves out objects the engine catalog does not have.
+- **The read.** `policy_store_session_model_grants()` (0135) returns the
+  model `USAGE`/`ALL` grants that reach the caller's active role, directly
+  or through the hierarchy, with the store revision. Only the active role
+  counts, not other roles the person holds. Bound USER or SERVICE actors of
+  the web, query, proxy, agent and automation logins may call it, each bound
+  as its own service identity; other logins are refused (`42501`).
+  `LakeSpacePolicyRepository.session_model_grants()` reads it.
+- **The rule.** `app.modules.access_control.model_access` applies it; there
+  is no second policy engine. The owner is the person who trained the model
+  (`created_by`, the ML naming contract), under any active role, with no
+  store read. Use (detail, versions, predict, forecast, pointing one's own
+  alias at it) needs ownership or a grant above; names compare exactly. An
+  active `ACCOUNTADMIN` sees every model of its tenant so that it can grant
+  them, but needs `USAGE` to score with one, as the gateway gives it no
+  implicit table read. Changing the description and deleting need the
+  owner; the ML tables' row security refuses anyone else as well.
+- **Where it applies.** Every ML API path that lists, reads, scores,
+  changes or deletes a model: the model list (only visible models, each
+  with `access` `owner`, `usage` or `administrator`), detail, lineage,
+  description, delete, prediction and forecast by version, alias
+  resolution for prediction, batch prediction, materialization and
+  forecast, alias creation, and the gateway's `PREDICT` and `FORECAST`
+  callback (which binds the statement's user and role as the metadata
+  actor). The naming contract stays: a name in `PREDICT`/`FORECAST`
+  resolves the caller's own model, else the caller's alias, else the one
+  model of that name in the database shared with the active role by
+  `USAGE`; several shared models of one name are refused (404, "use an
+  alias"), and an alias may point at a shared model.
+- **Failure and audit.** An unreadable store, or an actor the store
+  refuses, grants nothing (503 `Model access could not be checked`). A
+  model the caller cannot see is answered as not found (404), one it can
+  see but not use or change is 403. Each refusal is an audit event
+  (`event_type` `ml`, action `MODEL_SEE`, `MODEL_USE` or `MODEL_MANAGE`,
+  status `DENIED`, the model ID and a reason), never a row or a feature.
+- **What the gateway still does not do.** It does not check model grants
+  (it logs and skips `ALL`/`FUTURE` models), it refuses `GRANT ... ON MODEL
+  <name>` for one model (`LAKESPACE_FEATURE_UNSUPPORTED`), and the ownership
+  reconciler does not retire grants of a deleted model, because models have
+  no owner row in this store. Model IDs are random, so a leftover grant never
+  reaches another model; the role's privilege list leaves it out.
+- **Tests.** `backend/tests/unit/test_ml_model_access.py` (the rule, the
+  refusals, the list, the API and scoring paths),
+  `backend/tests/unit/test_users_lakespace_privileges.py` (granting one
+  model) and `backend/tests/integration/test_metadata_policy_model_grants.py`
+  on PG17 (the hierarchy, the active role only, logins, a revoke, reversal).
+
 ## Why object IDs, and why no shared transaction
 
 - **Object IDs, not names.** An object that takes a dropped object's name
@@ -383,12 +451,20 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - **Ownership transfer.** The gateway resolves the live table, view, schema,
   stream, task, dynamic table, stage, pipe or function to its catalog ID.
   Migration 0071 checks the signed-in actor, active role and ownership row
-  revision when transferring that ID. Existing grants remain in force.
+  revision when transferring that ID. With `KEEP CURRENT GRANTS` (the
+  default) existing grants remain in force. With `DROP CURRENT GRANTS` the
+  gateway calls `transfer_ownership_dropping_grants` (0136), which makes the
+  same checks, moves the owner and removes every privilege granted on that
+  one object in the same transaction, each removal audited
+  (`REVOKE_PRIVILEGE`); grants by name (`ALL`, `FUTURE`, a database, the
+  account) are not on the object and stay. The gateway then reads the store
+  again, so the next statement no longer sees the removed grants. A refused
+  transfer changes neither the owner nor the grants.
   Tasks, pipes and dynamic tables keep the named execution user and take
   the new role. A changed catalog revision fences publication of an older
   owner. The reconciler repairs a stale display or run role from the store.
-  The [W5 plan](W5_CUTOVER_PLAN.md) tracks removal of current grants and
-  transfer of database and account-connection ownership.
+  The [W5 plan](W5_CUTOVER_PLAN.md) tracks transfer of database and
+  account-connection ownership.
 - **`ALTER PIPE ... SET RUN_AS_USER`.** The session needs `OWNERSHIP` of
   the pipe and `IMPERSONATE` on the user (the snapshot below, through
   `PolicyProvider::may_impersonate`), or `accountadmin`. The user must be
@@ -442,8 +518,9 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   database grant reaches every schema of it, with `USAGE` on each schema
   still needed; a scope never grants ownership, so `ALTER` and `DROP` still
   need the owner). `ALL` and `FUTURE` models, and grants on connections,
-  are left out (logged), so they grant nothing yet. Model grants are
-  deferred after W5 (W5_CUTOVER_PLAN.md, R2).
+  are left out (logged): the gateway grants nothing with them. Models are
+  not engine objects; the app's ML API applies model grants itself
+  ([Model grants in the ML API](#model-grants-in-the-ml-api-0135)).
 - **Role activation.** The same read takes `policy_store_user_roles()`
   (metadata 0077, schema version 77 or later): every user's direct role
   grants and whether the user is locked. A locked user is left out of the
@@ -474,7 +551,12 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   TABLE t ALTER COLUMN c SET | UNSET MASKING POLICY p` against this store
   (`GrantLookup::change_policy`), as the signed-in user and its active role;
   the store decides who may. Names are taken in full (the session's database
-  and schema complete a short one). `CREATE OR REPLACE` of a policy changes its
+  and schema complete a short one). Before a change is written, the gateway
+  checks it against the store as last read (fresh, or
+  `LAKESPACE_STORAGE_UNAVAILABLE`): a policy whose branch names a role the
+  store does not have is `LAKESPACE_OBJECT_NOT_FOUND`, and a mask attached to
+  a column whose type is not its argument's (a `VARCHAR` argument fits a
+  `VARCHAR(n)` column) is `LAKESPACE_TYPE_MISMATCH`; nothing is written. `CREATE OR REPLACE` of a policy changes its
   body in one store transaction and keeps its attachments (0120); a
   replacement that reads a different number of columns than an attachment
   binds is refused (`LAKESPACE_DEPENDENT_OBJECTS`): detach it first.
@@ -503,6 +585,17 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   gateway reads the store again, so the next statement sees it. Grants on
   connections, functions, models by name, users, policies, and `ALL`
   databases or schemas are refused (`LAKESPACE_FEATURE_UNSUPPORTED`).
+  `GRANT ROLE` and `REVOKE ROLE` are statements here too ([Roles granted
+  in SQL](#roles-granted-in-sql-0136)).
+- **Tests of grants and policies through SQL.**
+  `grants_and_policies_in_the_store_govern_reads` in lakespace-gateway's
+  `tests/it/policy_store.rs` (PG17, CI's "Engine policy store (PostgreSQL
+  17)" job) runs `GRANT`, `REVOKE`, `CREATE ROW ACCESS | MASKING POLICY` and
+  their attachments in sessions over this store, with it as the only source
+  of grants, and reads under each role: a grant on one table and `ALL` and
+  `FUTURE` grants, a revoke on the next statement, row access branches and
+  `ELSE`, each mask kind's value, and the two refusals above
+  (NSQL-GOV-001..003, NSQL-POL-001..003 and -007..010).
 - **A new database's creator (0128).** `CREATE DATABASE d` (an internal
   database, grammar/ddl.md section 2) grants the creating role `USAGE` and
   `CREATE SCHEMA` on `d` through `grant_database_creator(d, role)`
@@ -557,6 +650,189 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   object that no longer exists is left out until the reconciler retires it.
   An administrator role, or a role that holds `r`, may list them; any other
   role is refused (`LAKESPACE_PERMISSION_DENIED`).
+
+## Roles granted in SQL (0136)
+
+A session runs `GRANT ROLE r TO ROLE p`, `GRANT ROLE r TO USER u`, `REVOKE
+ROLE r FROM ROLE p` and `REVOKE ROLE r FROM USER u` against this store
+(`GrantLookup::change_role`), as the signed-in user and its active role
+(NSQL-GOV-004). Names fold as the session folds them (lower case unless
+quoted).
+
+- **The function.** `change_role_grant(grant, role, grantee_kind,
+  grantee)` returns `granted`, `already_granted`, `revoked` or
+  `not_granted`. For a role grantee it calls `grant_role_to_role` or
+  `revoke_role_from_role` (0068); for a user it adds or removes the
+  `lakespace_user_roles` row (0065). Only the engine's login
+  (`lakespace_meta_engine`) may call it, and it has no grant on any table.
+- **Who may.** As in the app's role administration (`LakeSpaceRoleAdmin`):
+  a bound USER actor whose active role is an administrator role
+  (`accountadmin`, `securityadmin`, `user_admin`, `security_admin`).
+  Roles have no owners in this store, so neither an owner nor a holder
+  grants a role. 0136 lets `policy_store_role_change()` admit that actor on
+  the engine's login; the engine's login executes only `change_role_grant`
+  of the role functions, so `create_role`, `set_role_comment` and
+  `drop_role` stay the web's.
+- **ACCOUNTADMIN.** The roles around `accountadmin` do not change in SQL:
+  granting `accountadmin` to a role, granting a role to `accountadmin`, and
+  either revoke are refused (`42501`, "protected role"), as the app's
+  "ACCOUNTADMIN hierarchy is immutable" refuses them. `accountadmin` is
+  never revoked from a user here. Granting `accountadmin` to a user, and
+  any change to the roles of a user who holds it, needs an `accountadmin`
+  actor (the user store's guard). The session refuses the first two kinds
+  before the store is asked; the store refuses them again.
+- **Refusals.** A cycle in the hierarchy is `23514` (the statement's
+  `LAKESPACE_FEATURE_UNSUPPORTED`), an unknown role or user `42704`
+  (`LAKESPACE_OBJECT_NOT_FOUND`), and revoking a user's default role
+  `2BP01` (`LAKESPACE_DEPENDENT_OBJECTS`): change the default role first.
+- **Lock, revision and audit.** Every change takes the role-change lock,
+  bumps the store revision (also for a user's roles, so the gateway's next
+  read installs it and an older periodic read never replaces it) and is
+  audited in the same transaction: `GRANT_ROLE` or `REVOKE_ROLE` under the
+  grantee role (`lakespace_role`) or the user (`lakespace_user`). 0136 lets
+  the user store's guard and audit trigger admit the engine's login for
+  role assignments, and adds `lakespace_user` to the engine's audit policy
+  (0080).
+- **The next statement.** After the change the gateway reads the store
+  again: a role grantee holds the granted role's privileges on the next
+  statement, and a user may activate the role at the next sign-in or `USE
+  ROLE`. Gateways that did not run the statement take it at their next
+  read (every 5 seconds).
+- **Open web sessions (0137).** The app's own API fences the open sessions
+  of every user who loses a role in its session store before the change
+  commits (`auth/session_roles.py`, USER_STORE.md "Sessions and role
+  changes"). The gateway cannot reach that store, so `change_role_grant`
+  records the intent instead, in the revoke's own transaction:
+  - A revoke that removed a row writes one event to
+    `lakespace_session_role_fences`: for `REVOKE ROLE r FROM USER u` the
+    user; for `REVOKE ROLE r FROM ROLE p` every user who holds `p` or a
+    role that inherits `p` at any depth (read under the role-change lock),
+    with the revoked role, the grantee and the store revision. A grant, a
+    revoke that changed nothing (`not_granted`), a refused revoke and a
+    revoke whose grantee nobody holds write nothing; the event rolls back
+    with the revoke. Grants need no fence: a granted role is offered at the
+    next sign-in or `USE ROLE`.
+  - The app's outbox worker (`lakespace_meta_outbox`, a SERVICE actor)
+    claims events with a lease and fencing token as it claims job wakeups,
+    sets each user's role epoch in the session store to a token derived
+    from the event, and records the receipt (`applied_at`,
+    `applied_lease_token`; immutable). Each open session of those users
+    then reports no active role and re-reads the store as the user at its
+    next request, the path a session takes when an app-side publication
+    did not reach it: a revoked active role is cleared and the user chooses
+    another; other roles continue under a new security context version.
+    Notebook and task data tokens stop at their next command. A change
+    already being made through the app keeps its pending mark: it publishes
+    after its own commit, which reads the store after this one.
+  - Delivery is at least once. A failed fence (Redis unavailable, a
+    timeout under the lease) is deferred with backoff of at most 30 seconds
+    and retried without end; a lost lease records no receipt and does not
+    defer the newer claim. Applying the same event again sets the same
+    epoch, so it changes nothing. Forced RLS lets only the outbox login
+    read and lease events (`job_worker('outbox')`); no login inserts or
+    deletes them; the engine's login reaches the table only through
+    `change_role_grant`.
+  - The window: between the revoke's commit and the worker applying the
+    event (its poll is 1 second) the web session still uses its cached
+    roles in the app's own checks (metadata row security, Access Control
+    pages, model access). The gateway refuses the revoked role at the next
+    identity assertion once it has read the store (at once on the gateway
+    that ran the revoke, within 5 seconds on the others). If the outbox
+    worker is down the events wait in the table and apply when it returns;
+    the window lasts that long. A per-request store read in the web was
+    not added: it would put a PG read on every request.
+  - Still open: an open gateway session (a MySQL client or a Flight SQL
+    connection) keeps the role it signed in with until it closes or runs
+    `USE ROLE`; applied events are not yet pruned.
+  - `GRANT OWNERSHIP ... DROP CURRENT GRANTS` changes privileges, not
+    roles, so it writes no event: the gateway and the app read privileges
+    from the store per statement or request.
+- Reverse 0137 with `rollback/0137_sql_role_revoke_session_fences.sql`
+  (`--revert 137`): unapplied events are dropped and a SQL revoke no longer
+  fences web sessions, as at 0136. Tests:
+  `backend/tests/integration/test_metadata_session_role_fences.py` (PG17:
+  the event per revoke kind, none for a grant or a no-op, rollback with the
+  revoke, outbox-only RLS and grants, fenced concurrent claims, immutable
+  receipt, deferral, the consumer fencing real sessions that then re-read
+  the store, the reversal) and `backend/tests/unit/test_session_role_fences.py`
+  (idempotent redelivery, a change in flight, retries with backoff, a lost
+  lease, shutdown, the outbox loop).
+- Reverse with `rollback/0136_policy_store_sql_role_grants.sql` (`--revert
+  136`): the gateway refuses these statements again; grants already made
+  stay.
+- Tests: `role_grants_and_ownership_transfers_in_sql_change_the_store` in
+  lakespace-gateway's `tests/it/policy_store.rs` (PG17, CI's "Engine policy
+  store" job), `grant_and_revoke_of_roles_reach_the_policy_store` in
+  lakespace-sql `tests/it/ddl.rs`, and
+  `backend/tests/integration/test_metadata_policy_sql_role_grants.py` on
+  PG17 (grants, refusals, a cycle, the `accountadmin` guards, `DROP CURRENT
+  GRANTS` and its refusals, the reversal).
+
+## Roles created in SQL (0139)
+
+A session runs `CREATE ROLE [IF NOT EXISTS] r [COMMENT = '...']` and `DROP
+ROLE [IF EXISTS] r` against this store (`GrantLookup::define_role`), as the
+signed-in user and its active role, and `SHOW ROLES [LIKE ...]` from it
+(`GrantLookup::roles`).
+
+- **The function.** `change_role_definition(create, role, comment)` calls
+  `create_role` (0068) and returns `created` or `exists`, or drops the role
+  through `drop_role` (0068) and returns `dropped` or `missing`. Only the
+  engine's login may call it; it still has no grant on any table, and
+  `create_role`, `set_role_comment` and `drop_role` stay the web's. The
+  engine needs this SECURITY DEFINER wrapper for the same reason as
+  `change_role_grant`: the web's functions are not granted to its login.
+- **Who may.** As for `change_role_grant`: a bound USER actor whose active
+  role is an administrator role (`user_store_administrator`). Roles have no
+  owners.
+- **Names.** The session folds the name to lower case (quoted or not) and
+  refuses a name that is not plain (a letter or `_`, then letters, digits,
+  `_` or `$`, at most 128), more than one part, and `all`, `none` or
+  `default`; the store checks the same (`22023`).
+- **Refusals.** `accountadmin` and every built-in role are never dropped
+  (`42501`; the session and the parser refuse `accountadmin` first). A role
+  a user holds is `2BP01` ("role r cannot be dropped: it is still granted
+  to a user"); a role that owns objects `23503`. Nothing changes.
+- **Lock, revision and audit.** The role-change lock, one revision bump per
+  change, `CREATE_ROLE`/`DROP_ROLE` (and `REVOKE_ROLE` per removed edge) in
+  the same transaction. The gateway reads the store again after a change.
+- **Open web sessions.** The store does not fence them for these
+  statements; the app fences the users a worksheet's role statement reaches
+  (the analysis carries `detail.role`: action, role, grantee kind and
+  grantee). REVOKE ROLE keeps its 0137 fence.
+- **SHOW ROLES.** The gateway reads `policy_store_roles()` and the user's
+  direct roles on its policy reader, then shows every role to an
+  administrator role and otherwise only the roles the user holds and its
+  active role with everything they inherit, the rule of the app's role list
+  (`policy_store_session_roles`, 0122). Columns: `name`, `comment`,
+  `built_in`, `inherits`.
+
+## Grants of a dropped database (0139)
+
+`DROP DATABASE d` of an internal database calls `drop_database_grants(d)`
+before anything is dropped. It removes every grant by name with
+`database_name = d` (database scope, `ALL` and `FUTURE`), each audited, and
+bumps the revision, so a database created later with that name starts
+clean and its creator is granted its use again (0128).
+
+- Who may: an administrator role, or an active role holding `CREATE
+  SCHEMA`, `ALL` or `OWNERSHIP` on `d` (the creator's grant) through the
+  hierarchy. A database without grants returns 0 for anyone, so a drop that
+  stopped half way can be finished.
+- It refuses (`2BP01`) while a row access or masking policy is defined in
+  `d` or attached to one of its tables, under the data-policy lock: only an
+  administrator may remove those.
+- The engine side (`lakespace_engine.internal_databases`, engine migration
+  0039) records the drop as `dropping` after this call and before any
+  schema, table or Polaris catalog goes; a later `DROP DATABASE` finishes a
+  `dropping` database. Iceberg data files stay in the lake folder, as for
+  `DROP SCHEMA` and `DROP TABLE`.
+- Reverse with `rollback/0139_policy_store_sql_roles_and_database_drop.sql`
+  (`--revert 139`). Tests: `test_metadata_policy_sql_roles.py` (PG17),
+  `roles_and_database_grants_are_defined_in_sql` in lakespace-gateway
+  `tests/it/policy_store.rs` (PG17), `create_and_drop_role_reach_the_policy_store`,
+  `show_roles_lists_the_policy_store_roles` (lakespace-sql `tests/it/ddl.rs`)
+  and the `drop_database_*` tests in `tests/it/schemas.rs`.
 
 ## The engine's login (0080)
 
@@ -658,8 +934,9 @@ roles.
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation, `SELECT` for reads, and row
     access and masking policies (above); with `policy_store` it is the only
-    source (above). Still open: model grants (deferred after W5), the
-    built-in service roles' migration (after #618) and the window grants
+    source (above). Model grants are applied by the app's ML API, not by
+    the gateway ([below](#model-grants-in-the-ml-api-0135)). Still open:
+    the built-in service roles' migration (after #618) and the window grants
     above.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls

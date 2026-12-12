@@ -279,9 +279,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
 
   useEffect(() => {
     if (metricsQuery.error) {
-      toast.error('Failed to load gateway metrics', {
-        description: metricsQuery.error.message,
-      })
+      toast.error('Could not load query figures')
     }
   }, [metricsQuery.error])
 
@@ -374,7 +372,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
             </Button>
           }
         >
-          The monitoring API did not respond. Check the connection and retry.
+          Could not load the query figures. Retry in a moment.
         </Callout>
       ) : (
         <StatsStrip
@@ -408,7 +406,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
         <LakeCard
           className='min-w-0 flex-1'
           title={groupBy === 'hour' ? 'Queries by hour' : 'Queries by day'}
-          description='Hover a bar for its average duration and failures'
+          description={groupBy === 'hour' ? 'Queries per hour, with average duration and failures' : 'Queries per day, with average duration and failures'}
           right={
             <Segmented
               label='Group by'
@@ -428,7 +426,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
               variant='error'
               icon={AlertTriangle}
               title='Could not load chart data'
-              description='The aggregation endpoint did not respond. Check the connection and retry.'
+              description='Retry in a moment.'
               action={
                 <Button
                   variant='outline'
@@ -443,7 +441,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
             <EmptyState
               icon={TrendingUp}
               title='No activity in this range'
-              description='Nothing ran in these hour or day buckets. Switch the grouping or run a query.'
+              description='No query ran in this period.'
             />
           ) : (
             <ResponsiveContainer width='100%' height={160}>
@@ -577,7 +575,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
                   variant='error'
                   icon={AlertTriangle}
                   title='Could not load cost history'
-                  description='The monitoring API did not respond. Check the connection and retry.'
+                  description='Retry in a moment.'
                   action={
                     <Button
                       variant='outline'
@@ -597,7 +595,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
                   description={
                     hasFilters
                       ? 'Clear the user or database filter to widen the search.'
-                      : 'Cost history builds from executed queries. Run SQL to populate it.'
+                      : 'Queries show here with their duration and rows once they run.'
                   }
                   action={
                     hasFilters ? (

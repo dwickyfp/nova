@@ -9,12 +9,16 @@ revoke names the same grant. Both run in the caller's own engine session.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
 
 from app.core.exceptions import StarRocksError
+from app.modules.access_control.policy_store import Snapshot, StoreGrant
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.users import lakespace_roles
 from app.modules.users.lakespace_roles import (
@@ -156,6 +160,9 @@ def engine(monkeypatch):
     import app.sql_frontend.engine as engines
     monkeypatch.setattr(engines, "current_engine",
                         lambda: SimpleNamespace(connect_as_caller=connect_as_caller))
+    # Grants on single models come from the store (tests below), not the engine.
+    monkeypatch.setattr(LakeSpaceRoleAdmin, "_model_privileges",
+                        staticmethod(AsyncMock(return_value=[])))
     return state
 
 
@@ -189,3 +196,132 @@ async def test_engine_refusals_and_accountadmin(engine) -> None:
         await admin.privileges(ACTOR, "analyst")
     assert kept.value is unavailable
     assert lakespace_roles._PROTECTED == "accountadmin"
+
+
+# ── Grants on one model (decision B): written to the store by model ID ──
+
+CHURN = "6f1c1d1e-0000-4000-8000-000000000001"
+OTHER_CHURN = "6f1c1d1e-0000-4000-8000-000000000002"
+MODELS = [
+    {"model_id": CHURN, "model_name": "churn", "created_by": "ana",
+     "database_name": "sales", "schema_name": None, "tenant_name": "default"},
+    {"model_id": OTHER_CHURN, "model_name": "churn", "created_by": "bo",
+     "database_name": "sales", "schema_name": None, "tenant_name": "default"},
+    {"model_id": "imported-7", "model_name": "legacy", "created_by": "ana",
+     "database_name": "sales", "schema_name": None, "tenant_name": "default"},
+]
+
+
+@pytest.fixture
+def model_store(monkeypatch):
+    """The store and the ML registry in one administrator transaction."""
+    state = SimpleNamespace(models=list(MODELS), grants=[], changes=[], transactions=[])
+
+    class Policy:
+        def __init__(self, connection, actor):
+            self.actor = actor
+
+        async def grants(self):
+            return Snapshot(revision=4, grants=tuple(state.grants))
+
+        async def grant_on_object(self, object_id, kind, privilege, role, *, grant_option=False):
+            state.changes.append(("grant", object_id, kind, privilege, role, grant_option))
+            return True
+
+        async def revoke_on_object(self, object_id, privilege, role, *, grant_option_only=False):
+            state.changes.append(("revoke", object_id, privilege, role))
+            return True
+
+    class Registry:
+        def __init__(self, connection, actor):
+            pass
+
+        async def models_matching(self, reference, *, database, schema):
+            exact = [m for m in state.models if m["model_id"] == reference]
+            return exact or [m for m in state.models if m["model_name"] == reference
+                             and m["database_name"] == database
+                             and (schema is None or m["schema_name"] == schema)]
+
+        async def models_by_id(self, ids):
+            return [m for m in state.models if m["model_id"] in ids]
+
+    class Database:
+        @asynccontextmanager
+        async def transaction(self, actor, read_only=False):
+            state.transactions.append((actor, read_only))
+            yield object()
+
+    monkeypatch.setattr(lakespace_roles, "LakeSpacePolicyRepository", Policy)
+    monkeypatch.setattr(lakespace_roles, "MLMetadataRepository", Registry)
+    monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: Database())
+    return state
+
+
+def _model_change(**kw) -> RolePrivilegeChange:
+    return change(**{"scope": "MODEL", "privilege": "USAGE", "catalog": "sales", **kw})
+
+
+def test_a_model_grant_names_a_model_and_takes_no_other_mode() -> None:
+    with pytest.raises(ValidationError):
+        change(scope="MODEL", catalog="sales")  # no model
+    with pytest.raises(ValidationError):
+        change(scope="MODEL", object_name="churn", selector_mode="all_in_database")
+
+
+async def test_usage_on_one_model_is_written_to_the_store_by_its_id(model_store) -> None:
+    sql = await LakeSpaceRoleAdmin().change_privilege(
+        ACTOR, "Analyst", _model_change(object_name=CHURN), grant=True)
+    assert model_store.changes == [("grant", UUID(CHURN), "model", "USAGE", "analyst", False)]
+    assert sql == 'GRANT USAGE ON MODEL "sales"."churn" TO ROLE "analyst"'
+    # In the administrator's own transaction, which the store checks again.
+    assert model_store.transactions == [(ACTOR, False)]
+
+
+async def test_a_name_two_owners_use_is_refused_and_an_unknown_one_too(model_store) -> None:
+    admin = LakeSpaceRoleAdmin()
+    with pytest.raises(RoleAdminError, match="by its ID"):
+        await admin.change_privilege(ACTOR, "analyst", _model_change(object_name="churn"),
+                                     grant=True)
+    with pytest.raises(RoleAdminError, match="does not exist"):
+        await admin.change_privilege(ACTOR, "analyst", _model_change(object_name="nothing"),
+                                     grant=True)
+    with pytest.raises(RoleAdminError, match="USAGE"):
+        await admin.change_privilege(
+            ACTOR, "analyst", _model_change(object_name=CHURN, privilege="SELECT"), grant=True)
+    # An imported model without a UUID cannot be granted.
+    with pytest.raises(RoleAdminError, match="imported"):
+        await admin.change_privilege(ACTOR, "analyst", _model_change(object_name="legacy"),
+                                     grant=True)
+    assert model_store.changes == []
+
+
+async def test_accountadmin_receives_and_loses_nothing_here(model_store) -> None:
+    with pytest.raises(PermissionError):
+        await LakeSpaceRoleAdmin().change_privilege(
+            ACTOR, "ACCOUNTADMIN", _model_change(object_name=CHURN), grant=True)
+    assert model_store.changes == [] and model_store.transactions == []
+
+
+async def test_a_listed_model_grant_sent_back_revokes_the_one_the_role_holds(model_store) -> None:
+    model_store.grants = [
+        StoreGrant(scope="object", privilege="USAGE", grantee_role="analyst", grant_option=False,
+                   object_id=UUID(OTHER_CHURN), object_kind="model"),
+        # Another role's grant and a grant on a model that is gone are not listed.
+        StoreGrant(scope="object", privilege="USAGE", grantee_role="steward", grant_option=False,
+                   object_id=UUID(CHURN), object_kind="model"),
+        StoreGrant(scope="object", privilege="USAGE", grantee_role="analyst", grant_option=True,
+                   object_id=UUID("6f1c1d1e-0000-4000-8000-0000000000ff"), object_kind="model"),
+    ]
+    admin = LakeSpaceRoleAdmin()
+    [listed] = await admin._model_privileges(ACTOR, "analyst")
+    assert listed["OBJECT_TYPE"] == "MODEL" and listed["MODEL_ID"] == OTHER_CHURN
+    assert (listed["OBJECT_CATALOG"], listed["OBJECT_DATABASE"], listed["OBJECT_NAME"]) == (
+        "sales", "", "churn")
+    body = RolePrivilegeChange(
+        privilege=listed["PRIVILEGE_TYPE"], scope=listed["OBJECT_TYPE"], selector_mode="specific",
+        catalog=listed["OBJECT_CATALOG"] or None, database=listed["OBJECT_DATABASE"] or None,
+        object_name=listed["OBJECT_NAME"] or None)
+    sql = await admin.change_privilege(ACTOR, "analyst", body, grant=False)
+    # Two owners have a "churn" in sales; the revoke picks the one analyst holds.
+    assert model_store.changes == [("revoke", UUID(OTHER_CHURN), "USAGE", "analyst")]
+    assert sql == 'REVOKE USAGE ON MODEL "sales"."churn" FROM ROLE "analyst"'

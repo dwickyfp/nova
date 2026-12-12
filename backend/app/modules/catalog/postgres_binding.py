@@ -43,10 +43,42 @@ class PostgresBinding:
         )
 
 
+#: The gateway's error code for an object the caller's role cannot see.
+_NOT_FOUND = "LAKESPACE_OBJECT_NOT_FOUND"
+
+
+async def gateway_connection_exists(name: str, identity: SecurityContext) -> bool | None:
+    """Whether the caller's role sees gateway connection ``name``.
+
+    ``None`` when the gateway gave no clear answer. A create uses this to know
+    whether it made the gateway connection itself, and so may remove it again.
+    """
+    from app.core.exceptions import StarRocksError
+    from app.sql_frontend.engine import current_engine
+
+    from .errors import safe_catalog_name
+
+    identifier = safe_catalog_name(name).replace('"', '""')
+    try:
+        async with current_engine().connect_as_caller(
+            identity.principal, "", identity=identity
+        ) as session:
+            result = await session.execute(
+                f'DESCRIBE CONNECTION "{identifier}"', role=identity.active_role
+            )
+    except StarRocksError as exc:
+        return False if (exc.engine_error or {}).get("code") == _NOT_FOUND else None
+    if getattr(result, "error", None):
+        engine_error = getattr(result, "engine_error", None) or {}
+        return False if engine_error.get("code") == _NOT_FOUND else None
+    return True
+
+
 async def gateway_binding(
     name: str, identity: SecurityContext, expected: Endpoint
 ) -> PostgresBinding | None:
     """Capture the engine object an administrator is entering credentials for."""
+    from app.core.exceptions import StarRocksError
     from app.sql_frontend.engine import current_engine
 
     from .errors import CatalogError, safe_catalog_name
@@ -54,10 +86,17 @@ async def gateway_binding(
 
     engine = current_engine()
     identifier = safe_catalog_name(name).replace('"', '""')
-    async with engine.connect_as_caller(identity.principal, "", identity=identity) as session:
-        result = await session.execute(
-            f'DESCRIBE CONNECTION "{identifier}"', role=identity.active_role
-        )
+    try:
+        async with engine.connect_as_caller(
+            identity.principal, "", identity=identity
+        ) as session:
+            result = await session.execute(
+                f'DESCRIBE CONNECTION "{identifier}"', role=identity.active_role
+            )
+    except StarRocksError as exc:
+        raise CatalogError(
+            f"The gateway could not verify the PostgreSQL connection: {exc.message}"
+        ) from None
     if getattr(result, "error", None):
         raise CatalogError("The gateway could not verify the PostgreSQL connection")
     try:

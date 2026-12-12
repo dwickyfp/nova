@@ -35,12 +35,7 @@ export function formatCell(value: unknown): string {
   return String(value);
 }
 
-export function formatDuration(ms: number | null | undefined): string {
-  if (ms == null) return "–";
-  if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
-}
+export { formatDuration } from "@/lib/format";
 
 type Tone = "neutral" | "busy" | "ready" | "danger";
 

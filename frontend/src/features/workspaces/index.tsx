@@ -150,6 +150,8 @@ import {
 import { lakespaceCompletionFields } from "./sql-completion-fields";
 import { SqlCompletionPopover } from "./sql-completion-popover";
 import { functionCompletions } from "./sql-functions";
+import { keywordCompletions } from "./sql-keywords";
+import { bindRunKeys } from "./editor-run-keys";
 import { useTheme } from "@/context/theme-provider";
 import { applyLakeSpaceSqlTheme } from "./monaco-theme";
 import { HistoryPanel, loadPastVersion, useLastSave, VersionBar, VersionDiff, type PastVersion } from "./history-panel";
@@ -306,454 +308,6 @@ function getSqlForExecution(fallbackSql: string) {
     model && position ? model.getOffsetAt(position) : source.length;
   return statementAtOffset(statements, offset)?.text ?? fallbackSql.trim();
 }
-
-const SQL_KEYWORDS = [
-  // Core DQL
-  "SELECT",
-  "FROM",
-  "WHERE",
-  "AND",
-  "OR",
-  "NOT",
-  "IN",
-  "NOT IN",
-  "BETWEEN",
-  "LIKE",
-  "IS NULL",
-  "IS NOT NULL",
-  "AS",
-  "DISTINCT",
-  "ALL",
-  "ANY",
-  "EXISTS",
-  "CASE",
-  "WHEN",
-  "THEN",
-  "ELSE",
-  "END",
-  "CAST",
-  "COALESCE",
-  "NULLIF",
-  "IF",
-  "IFNULL",
-  // Joins
-  "JOIN",
-  "INNER JOIN",
-  "LEFT JOIN",
-  "RIGHT JOIN",
-  "FULL OUTER JOIN",
-  "CROSS JOIN",
-  "ON",
-  "USING",
-  // Aggregation & Grouping
-  "GROUP BY",
-  "HAVING",
-  "ORDER BY",
-  "ASC",
-  "DESC",
-  "LIMIT",
-  "OFFSET",
-  "WITH ROLLUP",
-  "WITH",
-  // Set Operations
-  "UNION",
-  "UNION ALL",
-  "INTERSECT",
-  "EXCEPT",
-  "MINUS",
-  // Subquery
-  "LATERAL",
-  "TABLESAMPLE",
-  // Window Functions
-  "OVER",
-  "PARTITION BY",
-  "ROWS",
-  "RANGE",
-  "UNBOUNDED PRECEDING",
-  "UNBOUNDED FOLLOWING",
-  "CURRENT ROW",
-  // DML
-  "INSERT INTO",
-  "INSERT INTO ... VALUES",
-  "INSERT INTO ... SELECT",
-  "UPDATE",
-  "DELETE FROM",
-  "DELETE",
-  "MERGE INTO",
-  "VALUES",
-  "SET",
-  "ON DUPLICATE KEY UPDATE",
-  "ON CONFLICT DO UPDATE",
-  "ON CONFLICT DO NOTHING",
-  // DDL
-  "CREATE TABLE",
-  "CREATE VIEW",
-  "CREATE MATERIALIZED VIEW",
-  "CREATE INDEX",
-  "CREATE DATABASE",
-  "CREATE FUNCTION",
-  "CREATE EXTERNAL TABLE",
-  "CREATE PIPE",
-  "CREATE RESOURCE",
-  "CREATE STORAGE VOLUME",
-  "ALTER TABLE",
-  "ALTER VIEW",
-  "ALTER DATABASE",
-  "DROP TABLE",
-  "DROP VIEW",
-  "DROP DATABASE",
-  "DROP INDEX",
-  "DROP MATERIALIZED VIEW",
-  "DROP FUNCTION",
-  "TRUNCATE TABLE",
-  "RENAME TABLE",
-  "ADD COLUMN",
-  "DROP COLUMN",
-  "MODIFY COLUMN",
-  // Transaction & Session
-  "BEGIN",
-  "COMMIT",
-  "ROLLBACK",
-  "SAVEPOINT",
-  "SET VARIABLE",
-  "SET PROPERTY",
-  "SET CATALOG",
-  // Data Loading
-  "LOAD LABEL",
-  "CANCEL LOAD",
-  "SHOW LOAD",
-  "STREAM LOAD",
-  "BROKER LOAD",
-  "SHOW STREAM LOAD",
-  "CANCEL STREAM LOAD",
-  // Engine-specific
-  "SHOW DATABASES",
-  "SHOW TABLES",
-  "SHOW COLUMNS",
-  "SHOW CREATE TABLE",
-  "SHOW PROCESSLIST",
-  "SHOW VARIABLES",
-  "SHOW BACKENDS",
-  "SHOW FRONTENDS",
-  "SHOW BROKER",
-  "SHOW RESOURCES",
-  "SHOW MATERIALIZED VIEWS",
-  "SHOW PARTITIONS",
-  "SHOW TABLET",
-  "SHOW SNAPSHOT",
-  "SHOW CATALOGS",
-  "DESC",
-  "DESCRIBE",
-  "EXPLAIN",
-  "EXPLAIN VERBOSE",
-  "EXPLAIN ANALYZE",
-  "ANALYZE TABLE",
-  "ANALYZE PROFILE",
-  "KILL QUERY",
-  "KILL CONNECTION",
-  "GRANT",
-  "REVOKE",
-  "CREATE USER",
-  "DROP USER",
-  "ALTER USER",
-  "CREATE ROLE",
-  "DROP ROLE",
-  "GRANT ROLE",
-  "SHOW GRANTS",
-  "SHOW ROLES",
-  "ADMIN",
-  "ADMIN SET",
-  "ADMIN SHOW",
-  "REFRESH",
-  "REFRESH MATERIALIZED VIEW",
-  "SUBMIT",
-  "CANCEL",
-  "RECOVER",
-  "INSTALL",
-  "UNINSTALL",
-  "SHOW PLUGINS",
-  // Aggregate Functions
-  "COUNT",
-  "SUM",
-  "AVG",
-  "MIN",
-  "MAX",
-  "COUNT(DISTINCT",
-  "APPROX_COUNT_DISTINCT",
-  "NDV",
-  "GROUP_CONCAT",
-  "BITMAP_UNION",
-  "BITMAP_INTERSECT",
-  "HLL_UNION",
-  "HLL_CARDINALITY",
-  "PERCENTILE_APPROX",
-  "VARIANCE",
-  "VAR_SAMP",
-  "VAR_POP",
-  "STDDEV",
-  "STDDEV_SAMP",
-  "STDDEV_POP",
-  "ANY_VALUE",
-  "BIT_AND",
-  "BIT_OR",
-  "BIT_XOR",
-  // String Functions
-  "CONCAT",
-  "CONCAT_WS",
-  "LENGTH",
-  "CHAR_LENGTH",
-  "LOWER",
-  "UPPER",
-  "LCASE",
-  "UCASE",
-  "LTRIM",
-  "RTRIM",
-  "TRIM",
-  "LPAD",
-  "RPAD",
-  "SUBSTR",
-  "SUBSTRING",
-  "LEFT",
-  "RIGHT",
-  "REPLACE",
-  "REVERSE",
-  "REPEAT",
-  "SPACE",
-  "LOCATE",
-  "INSTR",
-  "POSITION",
-  "HEX",
-  "UNHEX",
-  "ENCODE",
-  "DECODE",
-  "SPLIT",
-  "SPLIT_PART",
-  "REGEXP_REPLACE",
-  "REGEXP_EXTRACT",
-  "STR_TO_MAP",
-  "PARSE_URL",
-  "URL_ENCODE",
-  "URL_DECODE",
-  "CHAR",
-  "ASCII",
-  "FROM_BASE64",
-  "TO_BASE64",
-  "MONEY_FORMAT",
-  "FORMAT",
-  // Date/Time Functions
-  "NOW",
-  "CURDATE",
-  "CURTIME",
-  "CURRENT_DATE",
-  "CURRENT_TIME",
-  "CURRENT_TIMESTAMP",
-  "DATE",
-  "DATETIME",
-  "TIMESTAMP",
-  "DATE_ADD",
-  "DATE_SUB",
-  "DATE_DIFF",
-  "DATEDIFF",
-  "DATE_FORMAT",
-  "DATE_TRUNC",
-  "DATE_SLICE",
-  "YEAR",
-  "MONTH",
-  "DAY",
-  "HOUR",
-  "MINUTE",
-  "SECOND",
-  "WEEK",
-  "WEEKDAY",
-  "DAYOFWEEK",
-  "DAYOFYEAR",
-  "QUARTER",
-  "FROM_UNIXTIME",
-  "UNIX_TIMESTAMP",
-  "TO_DATE",
-  "STR_TO_DATE",
-  "TIME_TO_SEC",
-  "SEC_TO_TIME",
-  "MONTHS_ADD",
-  "MONTHS_SUB",
-  "YEARS_ADD",
-  "YEARS_SUB",
-  "HOURS_ADD",
-  "HOURS_SUB",
-  "MINUTES_ADD",
-  "MINUTES_SUB",
-  "SECONDS_ADD",
-  "SECONDS_SUB",
-  "MILLISECONDS_ADD",
-  "LAST_DAY",
-  "NEXT_DAY",
-  "TIME_SLICE",
-  "NOW",
-  "UTC_TIMESTAMP",
-  // Math Functions
-  "ABS",
-  "CEIL",
-  "CEILING",
-  "FLOOR",
-  "ROUND",
-  "TRUNCATE",
-  "MOD",
-  "POWER",
-  "POW",
-  "SQRT",
-  "EXP",
-  "LN",
-  "LOG",
-  "LOG2",
-  "LOG10",
-  "SIGN",
-  "PI",
-  "E",
-  "RAND",
-  "RANDOM",
-  "SIN",
-  "COS",
-  "TAN",
-  "ASIN",
-  "ACOS",
-  "ATAN",
-  "ATAN2",
-  "DEGREES",
-  "RADIANS",
-  "COT",
-  "CONV",
-  "BIN",
-  "GREATEST",
-  "LEAST",
-  "WIDTH_BUCKET",
-  "Pmod",
-  // Conditional Functions
-  "CASE WHEN",
-  "IF",
-  "IFNULL",
-  "NULLIF",
-  "COALESCE",
-  "NVL",
-  "NVL2",
-  "DECODE",
-  // JSON Functions
-  "JSON_OBJECT",
-  "JSON_ARRAY",
-  "JSON_EXTRACT",
-  "JSON_QUERY",
-  "JSON_VALUE",
-  "JSON_SET",
-  "JSON_REPLACE",
-  "JSON_REMOVE",
-  "JSON_INSERT",
-  "JSON_KEYS",
-  "JSON_TYPE",
-  "GET_JSON_STRING",
-  "GET_JSON_INT",
-  "GET_JSON_DOUBLE",
-  "JSON_EACH",
-  "PARSE_JSON",
-  "TO_JSON",
-  // Array Functions
-  "ARRAY",
-  "ARRAY_AGG",
-  "ARRAY_CONCAT",
-  "ARRAY_CONTAINS",
-  "ARRAY_LENGTH",
-  "ARRAY_SLICE",
-  "ARRAY_DISTINCT",
-  "ARRAY_SORT",
-  "ARRAY_JOIN",
-  "ARRAY_MAX",
-  "ARRAY_MIN",
-  "ARRAY_SUM",
-  "ARRAY_AVG",
-  "ARRAY_POSITION",
-  "ARRAY_REMOVE",
-  "ARRAY_MAP",
-  "ARRAY_FILTER",
-  "ARRAY_GENERATE",
-  "ARRAY_TO_STRING",
-  "ARRAYS_OVERLAP",
-  "ARRAYS_INTERSECT",
-  "CARDINALITY",
-  // Map Functions
-  "MAP",
-  "MAP_KEYS",
-  "MAP_VALUES",
-  "MAP_CONCAT",
-  "MAP_FROM_ARRAYS",
-  "ELEMENT_AT",
-  // Window Functions (named)
-  "ROW_NUMBER",
-  "RANK",
-  "DENSE_RANK",
-  "NTILE",
-  "LAG",
-  "LEAD",
-  "FIRST_VALUE",
-  "LAST_VALUE",
-  "NTH_VALUE",
-  "CUME_DIST",
-  "PERCENT_RANK",
-  // Bitmap Functions
-  "BITMAP_EMPTY",
-  "BITMAP_HASH",
-  "BITMAP_HAS",
-  "BITMAP_COUNT",
-  "BITMAP_OR",
-  "BITMAP_AND",
-  "BITMAP_XOR",
-  "BITMAP_NOT",
-  "BITMAP_AGG",
-  "TO_BITMAP",
-  "BITMAP_FROM_STRING",
-  "BITMAP_TO_STRING",
-  "BITMAP_FROM_BINARY",
-  "BITMAP_TO_BINARY",
-  "BITMAP_FROM_ARRAY",
-  "BITMAP_TO_ARRAY",
-  "SUB_BITMAP",
-  "BITMAP_MAX",
-  "BITMAP_MIN",
-  "BITMAP_ANDNOT",
-  "BITMAP_SUBSET_LIMIT",
-  "BITMAP_SUBSET_IN_RANGE",
-  "BITMAP_REMOVE",
-  // HLL Functions
-  "HLL_EMPTY",
-  "HLL_HASH",
-  "HLL_UNION_AGG",
-  "HLL_RAW_AGG",
-  "HLL_MERGE",
-  // Hash Functions
-  "MD5",
-  "MD5SUM",
-  "MURMUR_HASH3_32",
-  "MURMUR_HASH3_64",
-  "XXHASH_32",
-  "XXHASH_64",
-  "SHA2",
-  "SHA",
-  // Utility
-  "SLEEP",
-  "UUID",
-  "LAST_QUERY_ID",
-  "CONNECTION_ID",
-  "DATABASE",
-  "SCHEMA",
-  "VERSION",
-  "CURRENT_USER",
-  "SESSION_USER",
-  "USER",
-  // Table Function
-  "UNNEST",
-  "GENERATE",
-  "FILES",
-  // ML / AI functions
-  "ML_PREDICT",
-  "AI_COMPLETE",
-];
 
 /** "5 queries · 1,289 rows · 1,412 ms" once Run all finishes (02z). */
 function runSummaryText(runSteps: RunStep[] | null, queryResults: QueryResponse[] | null): string | null {
@@ -987,7 +541,6 @@ export function WorkspacesPage() {
   const swipeStartRef = useRef<number | null>(null);
   const [rowLimit, setRowLimit] = useRowLimit();
   const [resultsTab, setResultsTab] = groups.field(group, "resultsTab");
-  const [isResizingResults, setIsResizingResults] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"file" | "all">("file");
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
   // Closed entirely (02h), remembered for this viewer; the File menu opens it again.
@@ -1857,7 +1410,6 @@ export function WorkspacesPage() {
     };
     const onMouseUp = () => {
       dragRef.current = null;
-      setIsResizingResults(false);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
     };
@@ -3248,7 +2800,6 @@ export function WorkspacesPage() {
       startY: event.clientY,
       startHeight: visibleResultsHeight,
     };
-    setIsResizingResults(true);
     document.body.style.cursor = "row-resize";
     document.body.style.userSelect = "none";
   }
@@ -3949,10 +3500,17 @@ export function WorkspacesPage() {
                         ) : null;
                       })()}
                       <DropdownMenuSeparator />
+                      {/* The panel header draws only collapse (02h); hiding the
+                          whole panel lives here, beside showing it again. */}
                       {historyClosed ? (
                         <DropdownMenuItem onSelect={() => setHistoryClosed(false)}>
                           <History className="size-3.5" />
                           Show query history
+                        </DropdownMenuItem>
+                      ) : !medium && !compactPanel ? (
+                        <DropdownMenuItem onSelect={() => setHistoryClosed(true)}>
+                          <History className="size-3.5" />
+                          Hide query history
                         </DropdownMenuItem>
                       ) : null}
                       <DropdownMenuItem onSelect={() => setEditorSettingsOpen(true)}>
@@ -4048,9 +3606,8 @@ export function WorkspacesPage() {
                       medium ? "min-h-0 flex-1 pt-4" : "shrink-0",
                       // A past version (02g) is read only and has no run: the diff takes the height.
                       viewingPast && "hidden",
-                      isResizingResults
-                        ? "transition-none"
-                        : "transition-[height] duration-200 ease-in-out",
+                      // No height animation: the frames draw panels static and the
+                      // owner reads a sliding panel as decoration (audit 2026-12-12).
                     )}
                   >
                     {medium ? (
@@ -4584,17 +4141,6 @@ export function WorkspacesPage() {
       >
         {historyCollapsed ? <Plus /> : <Minus />}
       </Button>
-      {canCloseHistory ? (
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          className="-ml-[14px] self-center"
-          aria-label="Close query history"
-          onClick={() => setHistoryClosed(true)}
-        >
-          <X />
-        </Button>
-      ) : null}
     </div>
     {historyCollapsed ? null : (
       <div className="max-h-[84px] overflow-y-auto">
@@ -4817,7 +4363,7 @@ export function WorkspacesPage() {
                 )}
               </div>
                   {compactPanel ? null : (
-                  <div className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
+                  <div className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-(--radius-nav) border border-shell bg-surface ps-2 pe-[5px] focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
                     <Search
                       aria-hidden
                       className="size-[13px] shrink-0 text-muted-foreground"
@@ -5434,7 +4980,7 @@ function TreeChevron({ open }: { open: boolean }) {
     <ChevronRight
       aria-hidden
       className={cn(
-        "size-3 shrink-0 text-muted-foreground transition-transform duration-200",
+        "size-3 shrink-0 text-muted-foreground",
         open && "rotate-90",
       )}
     />
@@ -5871,6 +5417,7 @@ function MonacoSqlEditor({
   const onCursorChangeRef = useRef(onCursorChange);
   onCursorChangeRef.current = onCursorChange;
   const cursorListenerRef = useRef<{ dispose(): void } | null>(null);
+  const runKeysRef = useRef<(() => void) | null>(null);
   // Refs for completion provider — prevents stale closure (provider registered once at mount)
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -5901,6 +5448,8 @@ function MonacoSqlEditor({
       selectionListenerRef.current = null;
       cursorListenerRef.current?.dispose();
       cursorListenerRef.current = null;
+      runKeysRef.current?.();
+      runKeysRef.current = null;
       // Another group's editor may hold the page commands; leave it.
       if (activeSqlEditorInstance && activeSqlEditorInstance === editorRef.current) {
         activeSqlEditorInstance = null;
@@ -6182,22 +5731,14 @@ function MonacoSqlEditor({
           return true;
         });
         // Merge with keyword suggestions
-        const keywordItems = SQL_KEYWORDS.filter((keyword) =>
-          keyword
-            .toLowerCase()
-            .startsWith(lastWord(textUntilPosition).toLowerCase()),
-        ).map((keyword) => ({ label: keyword, type: "keyword" }));
+        const keywordItems = keywordCompletions(lastWord(textUntilPosition));
         const functions = await functionCompletions(lastWord(textUntilPosition));
-        return [...uniqueCols, ...functions, ...keywordItems];
+        return dedupeCompletionItems([...uniqueCols, ...functions, ...keywordItems]);
       }
     }
 
-    const keywords = SQL_KEYWORDS.filter((keyword) =>
-      keyword
-        .toLowerCase()
-        .startsWith(lastWord(textUntilPosition).toLowerCase()),
-    ).map((keyword) => ({ label: keyword, type: "keyword" }));
-    return [...keywords, ...(await functionCompletions(lastWord(textUntilPosition)))];
+    const keywords = keywordCompletions(lastWord(textUntilPosition));
+    return dedupeCompletionItems([...keywords, ...(await functionCompletions(lastWord(textUntilPosition)))]);
   }
 
   function handleMount(
@@ -6426,32 +5967,13 @@ function MonacoSqlEditor({
       },
     });
 
-    // Ctrl/Cmd+Enter to run query — DOM listener is more reliable than
-    // Monaco's addCommand which can be swallowed by the keybinding service
-    const editorDomNode = editor.getDomNode();
-    if (editorDomNode) {
-      const handler = (e: KeyboardEvent) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-          e.preventDefault();
-          e.stopPropagation();
-          // Shift runs every statement; plain runs the current one.
-          if (e.shiftKey) onRunAllRef.current();
-          else onRunRef.current();
-        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Enter") {
-          // ⌥↵ runs the selection (the menu's "Run selection").
-          if (!(editor.getSelection()?.isEmpty() ?? true)) {
-            e.preventDefault();
-            e.stopPropagation();
-            onRunRef.current();
-          }
-        } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
-          e.preventDefault();
-          e.stopPropagation();
-          onExplainRef.current();
-        }
-      };
-      editorDomNode.addEventListener("keydown", handler, true);
-    }
+    // ⌘↵, ⇧⌘↵, ⌥↵ and ⌘E; a run closes the suggestion list (D8).
+    runKeysRef.current?.();
+    runKeysRef.current = bindRunKeys(editor, () => ({
+      run: onRunRef.current,
+      runAll: onRunAllRef.current,
+      explain: onExplainRef.current,
+    }));
   }
 
   return (
@@ -6549,10 +6071,14 @@ function MonacoSqlEditor({
   );
 }
 
+/** Each suggestion once: a keyword that is also a function (CAST) shows once, as the first one listed. */
 function dedupeCompletionItems(items: CompletionResponse["items"]) {
   const seen = new Set<string>();
   return items.filter((item) => {
-    const key = `${item.type}:${item.label}`;
+    const key =
+      item.type === "keyword" || item.type === "function"
+        ? `word:${item.label.toLowerCase()}`
+        : `${item.type}:${item.label}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

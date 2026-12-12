@@ -10,6 +10,7 @@ A password is never logged, stored or returned; neither is a hash.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import lru_cache
 
 from argon2 import PasswordHasher, Type
@@ -22,6 +23,11 @@ HASH_LENGTH = 32
 SALT_LENGTH = 16
 MIN_PASSWORD_LENGTH = 12
 PASSWORD_RULE = "Use 12 to 1024 characters, including a number"
+#: How many of the user's passwords a new one may not repeat: the current one
+#: and the two before it (``lakespace_user_password_history``, migration 0134).
+PASSWORD_HISTORY_DEPTH = 3
+#: The one answer to a repeated password; it never says which one matched.
+PASSWORD_REUSED = "Choose a password that is not one of the last three for this account"
 #: Bounds the work one unauthenticated request can ask for.
 MAX_PASSWORD_LENGTH = 1024
 
@@ -37,6 +43,13 @@ _HASHER = PasswordHasher(
 
 class PasswordRefused(ValueError):
     """A new password does not meet the store's rules; nothing was stored."""
+
+
+class PasswordReused(PasswordRefused):
+    """A new password is one of the account's last three; nothing was stored."""
+
+    def __init__(self) -> None:
+        super().__init__(PASSWORD_REUSED)
 
 
 def _acceptable(password: object) -> bool:
@@ -82,3 +95,21 @@ def verify_password(stored: str | None, password: str) -> tuple[bool, str | None
     if stored is None or not password:
         return False, None
     return True, (_HASHER.hash(password) if _HASHER.check_needs_rehash(stored) else None)
+
+
+def in_password_history(verifiers: Sequence[str], password: str) -> bool:
+    """Whether ``password`` matches any of the stored ``verifiers``.
+
+    Always verifies exactly ``PASSWORD_HISTORY_DEPTH`` times, padding a short
+    history with the placeholder and never stopping at a match, so the time
+    taken says neither how long the history is nor which entry matched.
+    Blocking (about three Argon2 verifications); async callers use
+    ``asyncio.to_thread``.
+    """
+    candidates: list[str | None] = list(verifiers[:PASSWORD_HISTORY_DEPTH])
+    candidates += [None] * (PASSWORD_HISTORY_DEPTH - len(candidates))
+    matched = False
+    for stored in candidates:
+        found, _ = verify_password(stored, password)
+        matched = matched or found
+    return matched

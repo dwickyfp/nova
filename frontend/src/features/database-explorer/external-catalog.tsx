@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Cloud, Database, Folder, FolderPlus, Loader2, Pencil, Plus, RefreshCw, Table, Terminal, Trash2, UserCog } from 'lucide-react'
 import { api } from '@/lib/api-client'
+import { formatDuration } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -41,8 +42,7 @@ function agoParts(value: string): [string, string | undefined] {
 
 function duration(run: SyncRun): string | null {
   if (!run.started_at || !run.finished_at) return null
-  const seconds = Math.max(0, Math.round((Date.parse(run.finished_at) - Date.parse(run.started_at)) / 1000))
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+  return formatDuration(Math.max(0, Date.parse(run.finished_at) - Date.parse(run.started_at)))
 }
 
 /**
@@ -142,7 +142,8 @@ export function ExternalCatalog({
     )
     .slice(0, 4)
   const failed = catalog?.sync_status === 'error'
-  const synced = catalog?.last_sync_at ?? null
+  // A finished sync counts even when the catalog row has no time for it yet.
+  const synced = catalog?.last_sync_at ?? lastOk?.finished_at ?? null
 
   const facts: Fact[] = [
     {
@@ -153,10 +154,16 @@ export function ExternalCatalog({
     },
     { icon: Folder, label: `${databases.length} ${databases.length === 1 ? one : many}` },
     ...(tableTotal != null ? [{ icon: Table, label: `${tableTotal} ${tableTotal === 1 ? 'table' : 'tables'}` }] : []),
-    {
-      dot: failed ? ('danger' as const) : synced ? ('success' as const) : ('neutral' as const),
-      label: synced ? `${failed ? 'Last sync failed' : 'Synced'} ${formatRelativeTime(synced)}` : 'Metadata not synced yet',
-    },
+    // A LakeSpace catalog is read live, so "not synced" would mislead; it
+    // shows a sync only once one has run.
+    ...(internal && !synced && !failed
+      ? []
+      : [
+          {
+            dot: failed ? ('danger' as const) : synced ? ('success' as const) : ('neutral' as const),
+            label: synced ? `${failed ? 'Last sync failed' : 'Synced'} ${formatRelativeTime(synced)}` : 'Metadata not synced yet',
+          },
+        ]),
     { icon: UserCog, label: 'Queries run as your role' },
     ...(catalog?.source === 'engine' ? [{ label: 'Created outside LakeSpace' }] : []),
   ]
@@ -253,6 +260,13 @@ export function ExternalCatalog({
         facts={facts}
         menuItems={
           <>
+            {/* RULES 10a: the menu, then at most two actions (Create database, Query). */}
+            {onRefreshMetadata && (canRefresh || insights.data?.can_refresh) ? (
+              <DropdownMenuItem disabled={refreshing} onSelect={() => onRefreshMetadata(name)}>
+                {refreshing ? <Loader2 className='animate-spin' /> : <RefreshCw />}
+                Refresh metadata
+              </DropdownMenuItem>
+            ) : null}
             {onCreateDatabase ? (
               <DropdownMenuItem onSelect={onCreateDatabase}>
                 <FolderPlus />
@@ -278,12 +292,6 @@ export function ExternalCatalog({
         }
         actions={
           <>
-            {onRefreshMetadata && (canRefresh || insights.data?.can_refresh) ? (
-              <Button variant='outline' size='sm' disabled={refreshing} onClick={() => onRefreshMetadata(name)}>
-                {refreshing ? <Loader2 className='animate-spin' /> : <RefreshCw />}
-                Refresh metadata
-              </Button>
-            ) : null}
             {onCreateDatabase ? (
               <Button variant='outline' size='sm' onClick={onCreateDatabase}>
                 <FolderPlus />

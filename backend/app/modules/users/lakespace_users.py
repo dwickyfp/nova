@@ -28,6 +28,7 @@ from app.core.metadata_runtime import metadata_db
 from app.core.metadata_scope import metadata_transaction, scoped_transaction
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
+from app.modules.auth.session_roles import role_change
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users.schemas import UserCreate, UserUpdate
 from app.sql_frontend.engine.assertion import fold_role
@@ -176,29 +177,34 @@ class LakeSpaceUserAdmin:
         fence = (
             await session_store.begin_password_reset(name) if body.password is not None else None
         )
-        async with metadata_db().transaction(actor) as connection:
-            users = LakeSpaceUserRepository(connection, actor)
-            current = await users.user(name)
-            if current is None:
-                raise UserAdminError(f"User '{name}@%' not found")
-            for role in body.granted_roles_add:
-                await users.grant_role(name, role)
-                done.append(f"GRANT ROLE {fold_role(role.strip())}")
-            revision = int(current["revision"])
-            if body.default_role_mode is not None:
-                revision = await users.set_default_role(
-                    name, body.default_roles[0], expected_revision=revision
-                )
-                done.append(f"SET DEFAULT ROLE {fold_role(body.default_roles[0].strip())}")
-            for role in body.granted_roles_remove:
-                if not await users.revoke_role(name, role):
-                    raise UserAdminError(f"User '{name}' does not hold role '{role}'")
-                done.append(f"REVOKE ROLE {fold_role(role.strip())}")
-            if body.password is not None:
-                revision = await users.set_password(
-                    name, body.password, expected_revision=revision
-                )
-                done.append("SET PASSWORD")
+        # A revoked role leaves the user's open sessions: each re-reads its
+        # roles, and one whose active role was revoked must choose another.
+        async with role_change(actor) as roles_changed:
+            if body.granted_roles_remove:
+                await roles_changed.affect([name])
+            async with metadata_db().transaction(actor) as connection:
+                users = LakeSpaceUserRepository(connection, actor)
+                current = await users.user(name)
+                if current is None:
+                    raise UserAdminError(f"User '{name}@%' not found")
+                for role in body.granted_roles_add:
+                    await users.grant_role(name, role)
+                    done.append(f"GRANT ROLE {fold_role(role.strip())}")
+                revision = int(current["revision"])
+                if body.default_role_mode is not None:
+                    revision = await users.set_default_role(
+                        name, body.default_roles[0], expected_revision=revision
+                    )
+                    done.append(f"SET DEFAULT ROLE {fold_role(body.default_roles[0].strip())}")
+                for role in body.granted_roles_remove:
+                    if not await users.revoke_role(name, role):
+                        raise UserAdminError(f"User '{name}' does not hold role '{role}'")
+                    done.append(f"REVOKE ROLE {fold_role(role.strip())}")
+                if body.password is not None:
+                    revision = await users.set_password(
+                        name, body.password, expected_revision=revision
+                    )
+                    done.append("SET PASSWORD")
         if fence is not None:
             await session_store.finish_password_reset(name, fence)
         return done

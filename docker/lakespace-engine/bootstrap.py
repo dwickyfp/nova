@@ -253,6 +253,8 @@ LIST = ["NAMESPACE_LIST", "TABLE_LIST", "NAMESPACE_READ_PROPERTIES", "TABLE_READ
 #: Engine functions (ADR-003 D1.4, M1 decision Q1), as in the catalog stack.
 PRINCIPALS = {
     "lakespace_planner": ("engine_plan", READ + LIST),
+    # Distributed executors (lakespace-worker): read the files of a pinned scan.
+    "lakespace_executor": ("engine_scan", READ),
     "lakespace_writer": ("engine_write", [
         "TABLE_WRITE_DATA", "TABLE_CREATE", "TABLE_DROP", "TABLE_MANAGE_STRUCTURE",
         "TABLE_WRITE_PROPERTIES", "NAMESPACE_CREATE", "NAMESPACE_DROP",
@@ -739,8 +741,56 @@ def gateway_config(principals: dict[str, str], engine_db: str, catalog: str) -> 
            if CATALOG_ADMIN in principals else {}),
         "assertion_keys": assertion_keys(),
         "coordinator": {"db": engine_db, "name": "gateway-1"},
+        **distributed(),
         **policy_store(),
         **policy(),
+    }
+
+
+def distributed() -> dict[str, Any]:
+    """The worker cluster the gateway sends eligible reads to: only when
+    ``LAKESPACE_ENGINE_SCHEDULER`` names its scheduler (``host:port``)."""
+    scheduler = os.environ.get("LAKESPACE_ENGINE_SCHEDULER", "")
+    if not scheduler:
+        return {}
+    return {"distributed": {
+        "scheduler": scheduler,
+        "partitions": count("LAKESPACE_ENGINE_CLUSTER_PARTITIONS", 16),
+        "databases": [os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake")],
+    }}
+
+
+#: The scheduler's gRPC port and each executor's Flight and gRPC ports.
+SCHEDULER_PORT, EXECUTOR_PORT, EXECUTOR_GRPC_PORT = 50050, 50051, 50052
+
+
+def worker_configs(principals: dict[str, str], catalog: str) -> dict[str, dict[str, Any]]:
+    """The lakespace-worker configurations: the scheduler plans as the planner
+    principal, executors read as the executor principal. Each holds one
+    storage profile, under the name the gateway's plans use; credentials
+    stay vended per table. An executor's host is its container's name."""
+    lake_endpoint = os.environ.get("LAKESPACE_LAKE_ENDPOINT", LAKE_ENDPOINT)
+    database = os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake")
+
+    uri = os.environ.get("LAKESPACE_POLARIS_URI", "http://lakespace-polaris:8181/api/catalog")
+
+    def profiles(principal: str) -> dict[str, Any]:
+        return {f"lake.{database}": {
+            "uri": uri,
+            "warehouse": catalog,
+            "credential": principals[principal],
+            "lake_root": f"s3://{env('LAKE_BUCKET')}/warehouse",
+            "storage": {"s3.region": "us-east-1", "s3.endpoint": lake_endpoint,
+                        "s3.path-style-access": "true"},
+        }}
+
+    return {
+        "scheduler.json": {"external_host": "lakespace-worker-scheduler", "port": SCHEDULER_PORT,
+                           "profiles": profiles("lakespace_planner")},
+        "executor.json": {"port": EXECUTOR_PORT, "grpc_port": EXECUTOR_GRPC_PORT,
+                          "scheduler": f"lakespace-worker-scheduler:{SCHEDULER_PORT}",
+                          "work_dir": "/tmp/lakespace-worker",
+                          "profiles": profiles("lakespace_executor")},
     }
 
 
@@ -795,6 +845,8 @@ def main() -> int:
     write_private(STATE / "gateway.json",
                   json.dumps(gateway_config(principals, engine_db, catalog), indent=2).encode(),
                   owner=GATEWAY_UID)
+    for name, config in worker_configs(principals, catalog).items():
+        write_private(STATE / name, json.dumps(config, indent=2).encode(), owner=GATEWAY_UID)
     print("gateway: configuration written")
     return 0
 

@@ -1,16 +1,13 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Lightbulb, LoaderCircle } from "lucide-react";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { TranscriptMessage } from "./use-assistant-transcript";
 
-/** "6 s" under a minute, "1 min 4 s" after; whole seconds once past ten. */
+/** Elapsed milliseconds in the shared format: "6 s", "1m 04s". */
 export function formatSeconds(ms: number): string {
-  const seconds = Math.max(0, ms) / 1000;
-  if (seconds < 10) return `${(Math.round(seconds * 10) / 10).toFixed(1).replace(/\.0$/, "")} s`;
-  if (seconds < 60) return `${Math.round(seconds)} s`;
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)} min ${whole % 60} s`;
+  return formatDuration(Math.max(0, ms));
 }
 
 /** Re-renders every second while `live`, so elapsed times keep counting. */
@@ -63,7 +60,7 @@ export function ThinkingBlock({
   const started = message.started_at ?? now;
   const spent = (live ? now : (message.ended_at ?? now)) - started;
   // Live it counts whole seconds ("Thinking 6 s"); done it reads "Thought for 12 s".
-  const elapsed = live ? `${Math.floor(Math.max(0, spent) / 1000)} s` : formatSeconds(spent);
+  const elapsed = live ? formatDuration(Math.floor(Math.max(0, spent) / 1000) * 1000) : formatSeconds(spent);
   const shown = open ?? live;
   const label = live ? "Thinking" : `Thought for ${elapsed}`;
 

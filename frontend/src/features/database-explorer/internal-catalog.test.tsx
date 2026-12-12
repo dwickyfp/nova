@@ -125,4 +125,35 @@ describe('a LakeSpace (internal) catalog', () => {
     await userEvent.click(page.getByRole('button', { name: 'shop_pg' }), { button: 'right' })
     await expect.element(page.getByRole('menuitem', { name: 'Create database…' })).not.toBeInTheDocument()
   })
+
+  // QA D11: the owner is what SHOW DATABASES reports (the header's owner
+  // read); a catalog with none shows no Owner fact, and a LakeSpace catalog is
+  // read live, so it never says "Metadata not synced yet".
+  it('shows the reported owner and no sync line for a LakeSpace catalog', async () => {
+    const { api } = await import('@/lib/api-client')
+    const get = vi.mocked(api.get)
+    const original = get.getMockImplementation()
+    get.mockImplementation(async (path: string) =>
+      path.startsWith('/explorer/owner?') ? { owner: 'ACCOUNTADMIN', owner_type: 'role' } : original!(path),
+    )
+    try {
+      await renderDetail('sales')
+      await expect.element(page.getByRole('link', { name: 'ACCOUNTADMIN' })).toBeVisible()
+      expect(document.body.textContent).not.toContain('Metadata not synced yet')
+    } finally {
+      get.mockImplementation(original!)
+    }
+  })
+
+  it('shows no owner when none is reported', async () => {
+    await renderDetail('sales')
+    await expect.element(page.getByRole('table', { name: 'Databases' })).toBeVisible()
+    await expect.element(page.getByText('Owner', { exact: true })).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('Metadata not synced yet')
+  })
+
+  it('still says an external catalog has not synced', async () => {
+    await renderDetail('shop_pg')
+    await expect.element(page.getByText('Metadata not synced yet')).toBeVisible()
+  })
 })

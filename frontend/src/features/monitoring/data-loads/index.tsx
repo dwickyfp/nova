@@ -364,7 +364,7 @@ export function MonitoringDataLoads() {
                 <LakeEmpty
                   icon={AlertTriangle}
                   title="Could not load data loads"
-                  description="The monitoring API did not respond. Check the connection and retry."
+                  description="Retry in a moment."
                   action={
                     <Button
                       variant="outline"
@@ -694,7 +694,7 @@ function LoadSheet({
               />
               {load.first_rejected ? (
                 <section className="space-y-2 border-t pt-3">
-                  <h3 className="font-medium">First rejected row</h3>
+                  <h3 className="type-title-section text-foreground">First rejected row</h3>
                   <PropertyList
                     keyWidth={110}
                     items={[
@@ -726,7 +726,7 @@ function LoadSheet({
               ) : null}
               {load.load_log && load.load_log.length > 0 ? (
                 <section className="space-y-2 border-t pt-3">
-                  <h3 className="font-medium">Load log</h3>
+                  <h3 className="type-title-section text-foreground">Load log</h3>
                   <ul className="divide-y divide-border">
                     {load.load_log.map((entry) => (
                       <li
@@ -760,7 +760,7 @@ function LoadSheet({
               ) : null}
               {load.error_msg && (
                 <section className="space-y-2 border-t pt-3">
-                  <h3 className="font-medium">Recover</h3>
+                  <h3 className="type-title-section text-foreground">Recover</h3>
                   <p className="text-sm text-muted-foreground">
                     The cell value is unavailable in load history. Read the
                     source file with an authorized role to inspect it.

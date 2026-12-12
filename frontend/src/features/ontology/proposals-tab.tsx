@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LoadingLines } from '@/components/ui/loading-overlay'
 import { StatusBadge } from '@/components/ui/status-badge'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Segmented } from '@/features/native-dataviz/lake-kit'
 import { ontologyApi, type Domain, type Proposal, type ProposalStatus } from './api'
 import {
   PROPOSAL_TONE,
@@ -88,18 +88,17 @@ export function ProposalsTab() {
 
   return (
     <div className='flex flex-col gap-4'>
-      <Tabs value={filter} onValueChange={(value) => setFilter(value as Filter)}>
-        <TabsList aria-label='Proposal status'>
-          {(Object.keys(FILTERS) as Filter[]).map((key) => (
-            <TabsTrigger key={key} value={key}>
-              {FILTERS[key].label}
-              {proposals.data && counts(key) ? (
-                <span className='ml-1.5 text-xs text-muted-foreground'>{counts(key)}</span>
-              ) : null}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <Segmented<Filter>
+        label='Proposal status'
+        role='tablist'
+        value={filter}
+        onChange={setFilter}
+        items={(Object.keys(FILTERS) as Filter[]).map((key) => ({
+          value: key,
+          label: FILTERS[key].label,
+          count: proposals.data && counts(key) ? counts(key) : undefined,
+        }))}
+      />
 
       {proposals.isLoading ? (
         <LoadingLines rows={4} />

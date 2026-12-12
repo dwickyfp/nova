@@ -212,7 +212,7 @@ it('proposes a concept bound to a published metric', async () => {
   const propose = vi.spyOn(ontologyApi, 'propose').mockResolvedValue(proposal())
   const screen = await mount(<ConceptsTab />)
 
-  await screen.getByRole('button', { name: 'Propose a concept' }).click()
+  await screen.getByRole('button', { name: 'Propose a metric' }).click()
   await screen.getByRole('combobox', { name: 'Domain' }).click()
   await screen.getByRole('option', { name: 'Finance' }).click()
   await screen.getByLabelText('Name', { exact: true }).fill('Churn')

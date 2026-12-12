@@ -7,8 +7,10 @@ module does not initialize schemas or retry transactions with uncertain outcomes
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -24,6 +26,7 @@ from app.core.exceptions import LakeSpaceException
 from app.core.metadata_logging import logging_is_private
 from app.core.metadata_schema import (
     SchemaManifestError,
+    SchemaMigration,
     load_migrations,
     metadata_database,
     verify_applied_migrations,
@@ -153,35 +156,40 @@ class MetadataPoolConfig:
 class MetadataDatabase:
     def __init__(self, config: MetadataPoolConfig) -> None:
         self._config = config
-        self._pool: AsyncConnectionPool[psycopg.AsyncConnection[dict[str, Any]]] = (
-            AsyncConnectionPool(
-                config.dsn,
-                open=False,
-                min_size=1,
-                max_size=config.max_size,
-                timeout=config.acquire_timeout,
-                max_waiting=config.max_waiting,
-                name="lakespace-metadata",
-                reconnect_timeout=config.acquire_timeout,
-                check=AsyncConnectionPool.check_connection,
-                kwargs={
-                    "autocommit": True,
-                    "prepare_threshold": None,
-                    "row_factory": dict_row,
-                    "connect_timeout": max(1, int(config.acquire_timeout)),
-                    "options": (
-                        f"-c statement_timeout={config.statement_timeout_ms} "
-                        f"-c lock_timeout={config.lock_timeout_ms} "
-                        "-c idle_in_transaction_session_timeout="
-                        f"{config.idle_transaction_timeout_ms} "
-                        "-c synchronous_commit=on -c timezone=UTC"
-                    ),
-                },
-            )
-        )
+        self._pool = self._new_pool()
+        # Replaces a pool left with no connections after an outage (D1).
+        self._recovery: asyncio.Task[None] | None = None
+        self._last_recovery = float("-inf")
         self._ready = False
         self._schema_version: int | None = None
         self._metadata_epoch: str | None = None
+
+    def _new_pool(self) -> AsyncConnectionPool[psycopg.AsyncConnection[dict[str, Any]]]:
+        config = self._config
+        return AsyncConnectionPool(
+            config.dsn,
+            open=False,
+            min_size=1,
+            max_size=config.max_size,
+            timeout=config.acquire_timeout,
+            max_waiting=config.max_waiting,
+            name="lakespace-metadata",
+            reconnect_timeout=config.acquire_timeout,
+            check=AsyncConnectionPool.check_connection,
+            kwargs={
+                "autocommit": True,
+                "prepare_threshold": None,
+                "row_factory": dict_row,
+                "connect_timeout": max(1, int(config.acquire_timeout)),
+                "options": (
+                    f"-c statement_timeout={config.statement_timeout_ms} "
+                    f"-c lock_timeout={config.lock_timeout_ms} "
+                    "-c idle_in_transaction_session_timeout="
+                    f"{config.idle_transaction_timeout_ms} "
+                    "-c synchronous_commit=on -c timezone=UTC"
+                ),
+            },
+        )
 
     async def open(self, *, schema_version: int, metadata_epoch: str) -> None:
         """Admit this process only after an explicit migrator published its epoch."""
@@ -193,73 +201,7 @@ class MetadataDatabase:
             if schema_version != len(migrations):
                 raise MetadataSchemaMismatch()
             await self._pool.open(wait=True, timeout=self._config.acquire_timeout)
-            # Transaction poolers can ignore startup timeout options. Bound the
-            # entire validation, including waits on the migration ledger.
-            async with (
-                asyncio.timeout(self._config.acquire_timeout),
-                self._pool.connection() as conn,
-            ):
-                if conn.info.server_version // 10000 != 17:
-                    raise MetadataSchemaMismatch()
-                if not await logging_is_private(conn):
-                    raise MetadataSchemaMismatch()
-                cursor = await conn.execute(
-                    "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication "
-                    "FROM pg_catalog.pg_roles WHERE rolname = current_user"
-                )
-                privileges = await cursor.fetchone()
-                if not privileges or any(privileges.values()):
-                    raise MetadataSchemaMismatch()
-                cursor = await conn.execute(
-                    "SELECT has_database_privilege(current_user, current_database(), 'CREATE') "
-                    "OR EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE "
-                    "(r.rolsuper OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole "
-                    "OR r.rolreplication OR r.rolname IN "
-                    "('pg_read_all_data', 'pg_write_all_data', 'pg_read_server_files', "
-                    "'pg_write_server_files', 'pg_execute_server_program', 'pg_signal_backend')) "
-                    "AND pg_has_role(current_user, r.oid, 'MEMBER')) AS unsafe_membership"
-                )
-                membership = await cursor.fetchone()
-                if not membership or membership["unsafe_membership"]:
-                    raise MetadataSchemaMismatch()
-                cursor = await conn.execute(
-                    "SELECT pg_has_role(current_user, n.nspowner, 'MEMBER') "
-                    "OR has_schema_privilege(current_user, n.oid, 'CREATE') AS owns_schema "
-                    "FROM pg_catalog.pg_namespace n WHERE n.nspname = 'lakespace_meta'"
-                )
-                owner = await cursor.fetchone()
-                if not owner or owner["owns_schema"]:
-                    raise MetadataSchemaMismatch()
-                cursor = await conn.execute(
-                    "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c "
-                    "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = 'lakespace_meta' "
-                    "AND pg_has_role(current_user, c.relowner, 'MEMBER')) "
-                    "OR EXISTS(SELECT 1 FROM pg_catalog.pg_database "
-                    "WHERE datname = current_database() "
-                    "AND pg_has_role(current_user, datdba, 'MEMBER')) AS owns_objects"
-                )
-                ownership = await cursor.fetchone()
-                if not ownership or ownership["owns_objects"]:
-                    raise MetadataSchemaMismatch()
-                cursor = await conn.execute(
-                    "SELECT version, name, checksum FROM lakespace_meta.schema_migrations "
-                    "ORDER BY version"
-                )
-                applied = await cursor.fetchall()
-                if verify_applied_migrations(migrations, applied) != schema_version:
-                    raise MetadataSchemaMismatch()
-                cursor = await conn.execute(
-                    "SELECT schema_version, metadata_epoch FROM lakespace_meta.deployment_state "
-                    "WHERE singleton = TRUE"
-                )
-                state = await cursor.fetchone()
-                if (
-                    not state
-                    or state["schema_version"] != schema_version
-                    or str(state["metadata_epoch"]) != metadata_epoch
-                ):
-                    raise MetadataSchemaMismatch()
+            await self._admit(self._pool, schema_version, metadata_epoch, migrations)
             self._schema_version = schema_version
             self._metadata_epoch = metadata_epoch
             self._ready = True
@@ -276,9 +218,139 @@ class MetadataDatabase:
             await self._pool.close()
             raise
 
+    async def _admit(
+        self,
+        pool: AsyncConnectionPool[psycopg.AsyncConnection[dict[str, Any]]],
+        schema_version: int,
+        metadata_epoch: str,
+        migrations: tuple[SchemaMigration, ...],
+    ) -> None:
+        """Check the server, this login's privileges and the published epoch."""
+        # Transaction poolers can ignore startup timeout options. Bound the
+        # entire validation, including waits on the migration ledger.
+        async with (
+            asyncio.timeout(self._config.acquire_timeout),
+            pool.connection() as conn,
+        ):
+            if conn.info.server_version // 10000 != 17:
+                raise MetadataSchemaMismatch()
+            if not await logging_is_private(conn):
+                raise MetadataSchemaMismatch()
+            cursor = await conn.execute(
+                "SELECT rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication "
+                "FROM pg_catalog.pg_roles WHERE rolname = current_user"
+            )
+            privileges = await cursor.fetchone()
+            if not privileges or any(privileges.values()):
+                raise MetadataSchemaMismatch()
+            cursor = await conn.execute(
+                "SELECT has_database_privilege(current_user, current_database(), 'CREATE') "
+                "OR EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE "
+                "(r.rolsuper OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole "
+                "OR r.rolreplication OR r.rolname IN "
+                "('pg_read_all_data', 'pg_write_all_data', 'pg_read_server_files', "
+                "'pg_write_server_files', 'pg_execute_server_program', 'pg_signal_backend')) "
+                "AND pg_has_role(current_user, r.oid, 'MEMBER')) AS unsafe_membership"
+            )
+            membership = await cursor.fetchone()
+            if not membership or membership["unsafe_membership"]:
+                raise MetadataSchemaMismatch()
+            cursor = await conn.execute(
+                "SELECT pg_has_role(current_user, n.nspowner, 'MEMBER') "
+                "OR has_schema_privilege(current_user, n.oid, 'CREATE') AS owns_schema "
+                "FROM pg_catalog.pg_namespace n WHERE n.nspname = 'lakespace_meta'"
+            )
+            owner = await cursor.fetchone()
+            if not owner or owner["owns_schema"]:
+                raise MetadataSchemaMismatch()
+            cursor = await conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c "
+                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'lakespace_meta' "
+                "AND pg_has_role(current_user, c.relowner, 'MEMBER')) "
+                "OR EXISTS(SELECT 1 FROM pg_catalog.pg_database "
+                "WHERE datname = current_database() "
+                "AND pg_has_role(current_user, datdba, 'MEMBER')) AS owns_objects"
+            )
+            ownership = await cursor.fetchone()
+            if not ownership or ownership["owns_objects"]:
+                raise MetadataSchemaMismatch()
+            cursor = await conn.execute(
+                "SELECT version, name, checksum FROM lakespace_meta.schema_migrations "
+                "ORDER BY version"
+            )
+            applied = await cursor.fetchall()
+            if verify_applied_migrations(migrations, applied) != schema_version:
+                raise MetadataSchemaMismatch()
+            cursor = await conn.execute(
+                "SELECT schema_version, metadata_epoch FROM lakespace_meta.deployment_state "
+                "WHERE singleton = TRUE"
+            )
+            state = await cursor.fetchone()
+            if (
+                not state
+                or state["schema_version"] != schema_version
+                or str(state["metadata_epoch"]) != metadata_epoch
+            ):
+                raise MetadataSchemaMismatch()
+
     async def close(self) -> None:
         self._ready = False
+        if self._recovery is not None:
+            self._recovery.cancel()
+            with contextlib.suppress(BaseException):
+                await self._recovery
+            self._recovery = None
         await self._pool.close()
+
+    def _recover_if_empty(self) -> None:
+        """Start replacing the pool when it holds no connection at all.
+
+        After PostgreSQL is unreachable for longer than ``reconnect_timeout``,
+        psycopg_pool gives up its connections and keeps the requests that
+        timed out in its waiting queue, so every later request is refused
+        (``TooManyRequests``) and the pool never grows again, even once
+        PostgreSQL is back. A fresh pool, admitted with the startup checks,
+        replaces it; until then requests fail as unavailable. At most one
+        attempt runs at a time, one per ``acquire_timeout``.
+        """
+        if not self._ready or (self._recovery is not None and not self._recovery.done()):
+            return
+        if self._pool.get_stats().get("pool_size", 0) > 0:
+            return
+        now = time.monotonic()
+        if now - self._last_recovery < self._config.acquire_timeout:
+            return
+        self._last_recovery = now
+        self._recovery = asyncio.get_running_loop().create_task(
+            self._replace_pool(), name="lakespace-metadata-recovery"
+        )
+
+    async def _replace_pool(self) -> None:
+        schema_version, metadata_epoch = self._schema_version, self._metadata_epoch
+        if schema_version is None or metadata_epoch is None:
+            return
+        pool = self._new_pool()
+        try:
+            await pool.open(wait=True, timeout=self._config.acquire_timeout)
+            await self._admit(pool, schema_version, metadata_epoch, load_migrations())
+        except MetadataSchemaMismatch:
+            await pool.close()
+            # The epoch or login changed while PostgreSQL was away: this
+            # process may no longer serve. Readiness reports it.
+            logger.error("Metadata pool not replaced: the deployment no longer matches")
+            self._ready = False
+            return
+        except (Exception, asyncio.CancelledError) as exc:
+            await pool.close()
+            _log_database_failure("unavailable", exc)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            return
+        old, self._pool = self._pool, pool
+        logger.warning("Metadata pool replaced after it lost every connection")
+        with contextlib.suppress(Exception):
+            await old.close(timeout=1)
 
     async def probe(self) -> bool:
         """Confirm this process can still serve its epoch; return whether writes are paused.
@@ -300,9 +372,11 @@ class MetadataDatabase:
                 state = await cursor.fetchone()
         except (TimeoutError, PoolTimeout, psycopg.errors.QueryCanceled) as exc:
             _log_database_failure("timeout", exc)
+            self._recover_if_empty()
             raise MetadataTimeout() from None
         except (psycopg.Error, PoolClosed, TooManyRequests) as exc:
             _log_database_failure("unavailable", exc)
+            self._recover_if_empty()
             raise MetadataUnavailable() from None
         if (
             not state
@@ -391,9 +465,12 @@ class MetadataDatabase:
             raise MetadataConflict() from None
         except (PoolTimeout, psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable) as exc:
             _log_database_failure("timeout", exc)
+            if isinstance(exc, PoolTimeout):
+                self._recover_if_empty()
             raise MetadataTimeout() from None
         except (TooManyRequests, PoolClosed) as exc:
             _log_database_failure("unavailable", exc)
+            self._recover_if_empty()
             raise MetadataUnavailable() from None
         except psycopg.OperationalError as exc:
             _log_database_failure("outcome_unknown", exc)

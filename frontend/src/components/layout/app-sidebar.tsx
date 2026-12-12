@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { Check, ChevronRight, PanelLeft, PanelLeftOpen } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, PanelLeft, PanelLeftOpen } from 'lucide-react'
 import { Logo } from '@/assets/logo'
 import { Wordmark } from '@/assets/wordmark'
 import { cn } from '@/lib/utils'
@@ -34,9 +34,11 @@ const focusRing =
 
 /** SPEC "Nav item": 26 high, padding 0 8, gap 8, radius 7, 14 px icon. */
 const navItemClass = cn(
-  'flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground',
+  'relative flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground',
   '[&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
-  'data-[active=true]:bg-surface data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:shadow-(--sidebar-active-shadow) data-[active=true]:[&>svg]:text-lake',
+  // The current page: a lake bar at the left edge on a quiet fill, no raised white pill (owner, 12 Dec).
+  'data-[active=true]:bg-emphasis data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:[&>svg]:text-lake',
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:left-0 data-[active=true]:before:h-3.5",
   focusRing
 )
 
@@ -86,6 +88,15 @@ function NavSectionGroup({
   defaultOpen: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  // RULES 10c: the current page's section is open. Navigating within the
+  // app (command menu, back button) makes another section current, so open
+  // it then too; a section the person closed stays closed until it is
+  // current again.
+  const [wasDefaultOpen, setWasDefaultOpen] = useState(defaultOpen)
+  if (defaultOpen !== wasDefaultOpen) {
+    setWasDefaultOpen(defaultOpen)
+    if (defaultOpen) setOpen(true)
+  }
   return (
     <Collapsible open={open} onOpenChange={setOpen} className='flex flex-col gap-px pt-[7px]'>
       <CollapsibleTrigger
@@ -95,24 +106,18 @@ function NavSectionGroup({
         )}
       >
         <span className='min-w-0 flex-1 truncate'>{section.title}</span>
-        {/* One chevron that turns with the group instead of swapping icons. */}
-        <ChevronRight
-          aria-hidden='true'
-          data-slot='nav-group-chevron'
-          className={cn('lakespace-nav-group-chevron size-[11px] text-disabled', open ? 'rotate-90' : 'rtl:rotate-180')}
-        />
+        {/* SPEC "Section": chevron-down when open, chevron-right when closed. */}
+        {open ? (
+          <ChevronDown aria-hidden='true' data-slot='nav-group-chevron' className='size-[11px] text-disabled' />
+        ) : (
+          <ChevronRight aria-hidden='true' data-slot='nav-group-chevron' className='size-[11px] text-disabled rtl:rotate-180' />
+        )}
       </CollapsibleTrigger>
-      {/* The content clips while it animates; -my-1 py-1 keeps the focus ring visible. */}
-      <CollapsibleContent className='lakespace-nav-group pointer-events-none -my-1 py-1'>
-        {/* A tree guide under the group label, spanning the child list. */}
-        <div
-          data-slot='nav-group-items'
-          className='pointer-events-auto relative ms-2 flex flex-col gap-px ps-2.5 before:absolute before:inset-y-0 before:start-0 before:w-px before:bg-input'
-        >
-          {section.items.map((item) => (
-            <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
-          ))}
-        </div>
+      {/* SPEC "Sidebar": the group's rows sit flush under its label, 1 px apart. */}
+      <CollapsibleContent data-slot='nav-group-items' className='flex flex-col gap-px'>
+        {section.items.map((item) => (
+          <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+        ))}
       </CollapsibleContent>
     </Collapsible>
   )
@@ -167,22 +172,24 @@ function ExpandedSidebar({ activeUrl, activeSection }: { activeUrl: string | nul
  * A touch pointer gets the 44 px target of RULES §5b.
  */
 const railItemClass = cn(
-  'flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]',
+  'relative flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]',
   'pointer-coarse:h-11 pointer-coarse:w-11',
-  'data-[active=true]:bg-surface data-[active=true]:text-lake data-[active=true]:shadow-(--sidebar-active-shadow)',
+  'data-[active=true]:bg-emphasis data-[active=true]:text-lake',
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:-left-1.5 data-[active=true]:before:h-4 pointer-coarse:data-[active=true]:before:-left-0.5",
   focusRing
 )
 
 /**
  * Medium (640 to 1023) rail item (RULES §5b, frames T1 to T4, mkit `tablet`):
- * 72 × 56 in a 76 px rail, a 52 × 30 indicator around a 20 px icon over a
- * caption label. The current item's indicator is white with a border and a
- * lake icon.
+ * 72 × 56 in a 76 px rail, a 32 px square around a 20 px icon over a
+ * caption label. The current item shows a lake bar at the rail's left edge
+ * and a quiet fill behind a lake icon.
  */
 const labelledRailItemClass = cn(
-  'group/rail flex h-14 w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-(--radius-nav) text-muted-foreground transition-colors hover:text-foreground',
-  '[&>span:first-child]:flex [&>span:first-child]:h-[30px] [&>span:first-child]:w-[52px] [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:rounded-[15px] [&>span:first-child]:border [&>span:first-child]:border-transparent [&_svg]:size-5 [&_svg]:text-ink-secondary',
-  'data-[active=true]:text-foreground data-[active=true]:[&>span:first-child]:border-border data-[active=true]:[&>span:first-child]:bg-surface data-[active=true]:[&>span:last-child]:type-caption-medium data-[active=true]:[&_svg]:text-lake',
+  'group/rail relative flex h-14 w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-(--radius-nav) text-muted-foreground transition-colors hover:text-foreground',
+  '[&>span:first-child]:flex [&>span:first-child]:size-8 [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:rounded-(--radius-control) [&_svg]:size-5 [&_svg]:text-ink-secondary',
+  'data-[active=true]:text-foreground data-[active=true]:[&>span:first-child]:bg-emphasis data-[active=true]:[&>span:last-child]:type-caption-medium data-[active=true]:[&_svg]:text-lake',
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:left-[calc(50%-23px)] data-[active=true]:before:top-[19px] data-[active=true]:before:h-5",
   focusRing
 )
 

@@ -15,13 +15,14 @@ use arrow::array::{Array, BooleanArray, RecordBatchOptions, UInt32Array, new_nul
 use arrow::compute::{cast, concat_batches, filter_record_batch, take_record_batch};
 use arrow::datatypes::{DataType, Schema};
 use arrow::record_batch::RecordBatch;
-use datafusion::common::{DFSchema, TableReference};
-use datafusion::logical_expr::{Expr as DfExpr, LogicalPlan, LogicalPlanBuilder};
+use datafusion::common::{DFSchema, ScalarValue, TableReference};
+use datafusion::logical_expr::{Expr as DfExpr, LogicalPlan, LogicalPlanBuilder, lit};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use futures::StreamExt;
 use sqlparser::ast::{
-    AssignmentTarget, BinaryOperator, Expr, Merge, MergeAction, MergeClauseKind, MergeInsertKind,
-    MergeUpdateKind, ObjectName, ObjectNamePart, SelectItem, SetExpr, TableAlias, TableFactor,
+    AssignmentTarget, BinaryOperator, Expr, Ident, Merge, MergeAction, MergeClauseKind,
+    MergeInsertKind, MergeUpdateKind, ObjectName, ObjectNamePart, SelectItem, SetExpr, TableAlias,
+    TableFactor,
 };
 
 use super::ddl::column_name;
@@ -332,6 +333,43 @@ impl Binding<'_> {
         }
         Ok(())
     }
+}
+
+/// The target column a source column binds to by name (`ALL BY NAME`).
+fn by_name_target<'a>(target: &'a [InsertColumn], name: &str) -> Result<&'a InsertColumn> {
+    target.iter().find(|c| c.name == name).ok_or_else(|| {
+        LakeSpaceError::new(
+            ErrorCode::ColumnNotFound,
+            format!("source column {name} has no target column of that name"),
+        )
+        .with_hint("leave the column out of the USING query or rename it")
+    })
+}
+
+/// `UPDATE ALL BY NAME`: `c = <source>.c` for every source column `c`. A
+/// source column without a target column is refused.
+fn by_name_assignments<'a>(
+    target: &'a [InsertColumn],
+    source: &DFSchema,
+    source_alias: &str,
+) -> Result<Vec<(&'a InsertColumn, Expr)>> {
+    let mut out: Vec<(&InsertColumn, Expr)> = vec![];
+    for field in source.fields() {
+        let name = field.name();
+        let column = by_name_target(target, name)?;
+        if out.iter().any(|(c, _)| c.name == column.name) {
+            return Err(LakeSpaceError::new(
+                ErrorCode::AmbiguousName,
+                format!("the source has more than one column {name}"),
+            ));
+        }
+        let value = Expr::CompoundIdentifier(vec![
+            Ident::with_quote('"', source_alias),
+            Ident::with_quote('"', name.as_str()),
+        ]);
+        out.push((column, value));
+    }
+    Ok(out)
 }
 
 // Keep the original relation AST (and its time travel, quoting and type references).
@@ -700,6 +738,7 @@ impl LakeSpaceSession {
         // Ordered WHEN MATCHED clauses with their conditions, and the insert.
         let mut matched_clauses: Vec<(Option<&Expr>, Matched<'_>)> = vec![];
         let mut insert: Option<Option<&Expr>> = None;
+        let mut insert_by_name = false;
         for clause in &merge.clauses {
             let condition = clause.predicate.as_ref();
             match &clause.action {
@@ -719,8 +758,14 @@ impl LakeSpaceSession {
             match &clause.action {
                 MergeAction::Delete { .. } => matched_clauses.push((condition, Matched::Delete)),
                 MergeAction::Update(action) => {
-                    let MergeUpdateKind::Set(assignments) = &action.kind else {
-                        return Err(unsupported("this UPDATE action"));
+                    let assignments = match &action.kind {
+                        MergeUpdateKind::Set(assignments) => assignments,
+                        MergeUpdateKind::Wildcard => {
+                            let assigned =
+                                by_name_assignments(&target.columns, plan.schema(), &source_alias)?;
+                            matched_clauses.push((condition, Matched::Update(assigned)));
+                            continue;
+                        }
                     };
                     let mut assigned: Vec<(&InsertColumn, Expr)> = vec![];
                     for assignment in assignments {
@@ -750,10 +795,65 @@ impl LakeSpaceSession {
                     matched_clauses.push((condition, Matched::Update(assigned)));
                 }
                 MergeAction::Insert(action) => {
-                    binding.insert(&action.columns, &action.kind)?;
+                    if let MergeInsertKind::Wildcard = action.kind {
+                        for field in plan.schema().fields() {
+                            let column = by_name_target(&target.columns, field.name())?;
+                            binding.bind(&column.name, field.name())?;
+                        }
+                        insert_by_name = true;
+                    } else {
+                        binding.insert(&action.columns, &action.kind)?;
+                    }
                     insert = Some(condition);
                 }
                 _ => return Err(unsupported("this WHEN action")),
+            }
+        }
+        // `INSERT ALL BY NAME` writes each source column into the target
+        // column of its name and gives every other column its write default,
+        // or NULL.
+        let mut defaults = vec![];
+        if insert_by_name {
+            let fields = plan.schema().fields();
+            for key in &keys {
+                let paired = target
+                    .columns
+                    .iter()
+                    .position(|c| &c.name == key)
+                    .and_then(|t| binding.slots.get(&t))
+                    .is_some_and(|&s| fields[s].name() == key);
+                if !paired {
+                    return Err(unsupported(
+                        "INSERT ALL BY NAME with an ON key between differently named columns",
+                    ));
+                }
+            }
+            for (t, column) in target.columns.iter().enumerate() {
+                if binding.slots.contains_key(&t) {
+                    continue;
+                }
+                let value = match &column.write_default {
+                    Some(value) => value.clone(),
+                    None if column.has_default => {
+                        return Err(unsupported(&format!(
+                            "the write default of column {}",
+                            column.name
+                        )));
+                    }
+                    None if column.nullable => {
+                        ScalarValue::try_from(&column.data_type).map_err(engine_error)?
+                    }
+                    None => {
+                        return Err(LakeSpaceError::new(
+                            ErrorCode::ConstraintViolation,
+                            format!(
+                                "column {} is NOT NULL and INSERT ALL BY NAME gives it no value",
+                                column.name
+                            ),
+                        ));
+                    }
+                };
+                defaults.push(column.cast(lit(value)).alias(column.name.clone()));
             }
         }
         let conditional = matched_clauses.iter().any(|(c, _)| c.is_some())
@@ -859,6 +959,7 @@ impl LakeSpaceSession {
                 column.cast(expr).alias(column.name.clone())
             })
             .collect::<Vec<_>>();
+        exprs.extend(defaults);
         exprs.extend(
             read.into_iter()
                 .map(|s| DfExpr::Column(columns[s].clone()).alias(source_value(s))),

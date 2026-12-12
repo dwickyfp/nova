@@ -1,4 +1,5 @@
 import { api } from '@/lib/api-client'
+import { formatSeconds } from '@/lib/format'
 
 /** When the maintenance worker refreshes a view; null refreshes only on request. */
 export type FeatureSchedule = { every_minutes: number } | { daily_at: string } | null
@@ -96,11 +97,9 @@ export function ageWords(seconds: number): string {
   return `${value} ${unit}${value === 1 ? '' : 's'}`
 }
 
-/** "42 s", "1 m 08 s" (frame 19b Duration). */
+/** "42 s", "1m 08s" (frame 19b Duration): the shared duration format. */
 export function durationText(seconds: number): string {
-  const whole = Math.round(seconds)
-  if (whole < 60) return `${whole} s`
-  return `${Math.floor(whole / 60)} m ${String(whole % 60).padStart(2, '0')} s`
+  return formatSeconds(seconds)
 }
 
 /** "1.2M", "18,204" (frame 19b Rows). */

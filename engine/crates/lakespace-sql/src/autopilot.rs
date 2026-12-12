@@ -11,6 +11,10 @@ use sqlparser::ast::{
 
 pub struct Structure {
     pub family: String,
+    /// The query with every literal replaced by a typed placeholder
+    /// (`?number`, `?string`, ...) and aliases made canonical: what the family
+    /// hashes, never a value the caller wrote.
+    pub canonical: String,
     pub tables: Vec<String>,
     pub enrolled: Vec<String>,
     pub order: Option<Vec<usize>>,
@@ -358,6 +362,7 @@ pub fn structure(
                 }))
             )
         });
+    let canonical = canonical.to_string();
     let grouped_aggregate = visit.aggregate
         && joins
         && matches!(&select.group_by, GroupByExpr::Expressions(keys,modifiers) if !keys.is_empty() && modifiers.is_empty());
@@ -368,6 +373,7 @@ pub fn structure(
                 "lakespace-autopilot/1:{database}:{schema}:{positions}:{canonical}"
             ))
         ),
+        canonical,
         tables: visit.tables,
         enrolled: visit.enrolled,
         order,

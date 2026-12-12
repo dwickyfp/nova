@@ -1,3 +1,4 @@
+import { formatDuration } from '@/lib/format'
 export const PREVIEW_LIMIT = 10
 
 function quoteIdentifier(identifier: string) {
@@ -48,11 +49,7 @@ export function previewRequest(
   }
 }
 
-/** A query duration people read at a glance: `420 ms`, `5.2 s`, `2 min 42 s`. */
+/** A query duration in the shared format: `420 ms`, `5.2 s`, `2m 42s`. */
 export function formatElapsed(ms: number) {
-  if (ms < 1000) return `${Math.round(ms)} ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1000)
-  return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`
+  return formatDuration(ms)
 }

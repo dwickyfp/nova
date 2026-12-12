@@ -7,6 +7,7 @@ import "./monaco-setup";
 import { api } from "@/lib/api-client";
 import { lakespaceCompletionFields } from "./sql-completion-fields";
 import { SqlCompletionPopover } from "./sql-completion-popover";
+import { bindRunKeys } from "./editor-run-keys";
 import "@/styles/index.css";
 
 const ITEMS = [
@@ -124,5 +125,38 @@ describe("SqlCompletionPopover", () => {
     await page.getByRole("listbox", { name: "Suggestions" }).getByRole("option").nth(1).click();
     await expect.element(page.getByRole("listbox", { name: "Suggestions" })).not.toBeInTheDocument();
     expect(editor.getValue()).toBe("SELECT * FROM sales_db.returns");
+  });
+
+  // D8: Monaco rewrites its own node's classes on focus, theme and option
+  // changes; its list must stay hidden so only one list shows.
+  it("keeps Monaco's own list hidden after focus, theme and option changes", async () => {
+    await openSuggestions();
+    const monacoList = () => host.querySelector<HTMLElement>(".suggest-widget");
+    const hidden = () => {
+      const widget = monacoList();
+      return !widget || getComputedStyle(widget).visibility === "hidden";
+    };
+    expect(hidden()).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    (document.activeElement as HTMLElement | null)?.blur();
+    monaco.editor.setTheme("vs-dark");
+    editor.updateOptions({ fontSize: 15 });
+    editor.focus();
+    editor.trigger("test", "editor.action.triggerSuggest", {});
+    await expect.element(page.getByRole("listbox", { name: "Suggestions" })).toBeVisible();
+    expect(monacoList()).not.toBeNull();
+    expect(hidden()).toBe(true);
+    expect(document.querySelectorAll("[data-sql-completions]")).toHaveLength(1);
+  });
+
+  it("closes the list when ⌘↵ runs the statement", async () => {
+    const run = vi.fn();
+    const unbind = bindRunKeys(editor, () => ({ run, runAll: vi.fn(), explain: vi.fn() }));
+    await openSuggestions();
+    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(run).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByRole("listbox", { name: "Suggestions" })).not.toBeInTheDocument();
+    expect(editor.getValue()).toBe("SELECT * FROM sales_db.re");
+    unbind();
   });
 });

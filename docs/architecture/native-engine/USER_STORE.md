@@ -15,6 +15,7 @@ Migration `backend/metadata_migrations/0065_nova_users.sql`, in <!-- rebrand-r8:
 |---|---|
 | `lakespace_users` | User name, Argon2id password hash, `must_change_password`, `locked`, `failed_sign_ins`, the default role, a revision, and who changed the row and when |
 | `lakespace_user_roles` | One row per user and role, with who granted it and when |
+| `lakespace_user_password_history` | The verifiers of each user's last three passwords (migration `0134_user_password_history.sql`) |
 
 Role names are stored folded to lowercase, as LakeSpace names roles (ADR-002 Q1,
 `fold_role`). `all`, `none`, `default`, empty names, names with a comma and
@@ -42,6 +43,37 @@ cannot be reused (D3.6).
   and requires 5 ms to 2 s.
 - An unknown user, or one without a password, is verified against a
   placeholder hash, so it costs the same time as a wrong password.
+
+## Password history
+
+A new password may not be one of the user's last three passwords: the
+current one and the two before it. The rule applies to an administrator's
+set or reset (the Users page, `LakeSpaceUserAdmin.update` and
+`reset_password`) and to the user's own change (Profile and the forced
+change at sign-in). A new user has no history, so creation always passes.
+
+- `lakespace_user_password_history` (migration 0134) keeps only verifiers:
+  the Argon2id PHC strings of those three passwords, under the same check as
+  `password_hash`. A trigger on `lakespace_users` records each new password in
+  the same transaction and keeps the newest three. A sign-in rehash of the
+  same password records nothing. The migration carried in each existing
+  user's current verifier.
+- PostgreSQL cannot verify Argon2id, so the application compares
+  (`LakeSpaceUserRepository._refuse_reused`, `passwords.in_password_history`).
+  It reads the verifiers and the user's revision in one call to
+  `lakespace_meta.user_password_history`, verifies the new password against
+  exactly three entries (a shorter history is padded with the placeholder)
+  without stopping at a match, and refuses with one answer, *Choose a password
+  that is not one of the last three for this account* (`PasswordReused`, a
+  400). The answer never says which password matched.
+- The write that follows names the revision the history was read at. Two
+  concurrent changes cannot both pass against the same history: the second
+  is a conflict (409). A verifier identical to one in the history is also
+  refused by the store (`23514`).
+- No login holds any privilege on the table. `user_password_history` answers
+  the web login only, for the user themself or an administrator who may change
+  that user; a user who holds `accountadmin` needs an `ACCOUNTADMIN` actor.
+  Verifiers are never returned by the API, logged or audited.
 
 ## Who can do what
 
@@ -126,7 +158,9 @@ change their password, before anything is signed.
   `PASSWORD_CHANGE_REQUIRED` and no gateway session.
 - **Role switch** folds the requested role, refuses one the session does not
   hold, and confirms the role on the gateway before the session commits to
-  it; the commit advances the security context version.
+  it; the commit advances the security context version. A session whose
+  active role was revoked has none and chooses again here (see
+  [Sessions and role changes](#sessions-and-role-changes)).
 - **Role lists** (the role picker's choices and role completions) are the
   user's stored roles, read as the signed-in user, who may read only their own
   row. A request without that user bound as its actor is refused, never
@@ -277,8 +311,9 @@ An `ALTER_USER` event lists which facts changed (`password`, `locked`,
 ## Reversal
 
 `backend/metadata_migrations/rollback/0065_nova_users.sql` drops everything <!-- rebrand-r8: keep -->
-0065 creates, and `rollback/0126_user_directory.sql` drops the directory
-functions. The migrator applies it with `--revert 65` in maintenance (see
+0065 creates, `rollback/0126_user_directory.sql` drops the directory
+functions, and `rollback/0134_user_password_history.sql` drops the password
+history (a reapply carries in each user's current verifier only). The migrator applies it with `--revert 65` in maintenance (see
 `docs/architecture/production-refactor/PG_MIGRATIONS.md`). The audit history
 stays.
 
@@ -298,6 +333,15 @@ stays.
     returned, other workloads and service actors refused, revert and reapply.
 - `backend/tests/integration/test_metadata_lakespace_users_admin.py` covers
   administration, including a password reset that ends the user's sessions.
+- `backend/tests/integration/test_metadata_password_history.py` (PG17) covers
+  the history: the last three kept, administrative and own changes refused
+  with one answer, rehash, concurrent changes, the store's own refusal, who
+  may read it, no login privilege, no verifier in audit, revert and reapply.
+- `backend/tests/integration/test_metadata_session_role_changes.py` (PG17)
+  covers open sessions after a revoke, a role member removal, a hierarchy
+  change and a dropped inherited role, a lost publication and a sign-in
+  during the change. `backend/tests/unit/test_session_role_changes.py` and
+  `test_password_history.py` cover the session store and the comparison.
 - `backend/tests/unit/test_lakespace_user_store.py` covers the hashing policy and
   its measured cost, identity and assertion refusals, and the sign-in flow's
   transactions and audit.
@@ -307,8 +351,62 @@ stays.
 - Administrative reads through `current_engine().admin(...)` use service
   credentials, not the caller's, and are tracked in
   `ENGINE_PORT_CUTOVER_AUDIT.md`.
-- A role revoked after sign-in stays on open sessions until the session's
-  security context version changes, as it does today.
+- A MySQL proxy connection signed in with a password keeps the role it
+  connected with until it reconnects: the proxy pins the role for the
+  connection and the gateway checks the grant when a session opens, not on
+  each statement. Proxy connections made with a notebook or task token do
+  follow a revoke (below).
+- Removing or locking a user does not end their open web sessions; the
+  gateway refuses their next engine session once it has read the store.
+
+## Sessions and role changes
+
+`app/modules/auth/session_roles.py`, on the security context version each
+session already carries (`app/core/redis.py`). When an administrator revokes
+a role from a user (the Users page, or the user as a role member in Access
+Control), revokes a role from a role, or drops a role that other roles
+inherit:
+
+1. Before the change commits, the users it affects are fenced: their role
+   epoch (`lakespace:role_epoch:<user>`) is set to pending. For a hierarchy
+   change these are the holders of the role, or of any role that inherits it
+   at any depth. Dropping a role a user holds directly is refused by the
+   store (0068), so it affects no session directly.
+2. After the transaction, whatever its outcome, the epoch is released and
+   every open session of those users takes the roles the store now holds.
+   Its security context version advances. An active role that is no longer
+   granted is cleared, with the worksheet state that belonged to it: the
+   session has no active role and must choose one (role switch). A session on
+   another role keeps it under the new version.
+3. A session that has not taken the latest change (the publication failed,
+   or it signed in while the change committed: sign-in reads the epoch
+   before the store) reports no active role to every reader. Its next
+   request re-reads the user's own row as the user and then continues; a
+   user who no longer exists has the session ended.
+
+Because the version advances, caches partitioned by it, notebook and task
+data tokens (`verify_binding` compares it on every proxy command) and
+delegated work bound to the earlier version stop. Each web request opens its
+own gateway session by assertion, and the gateway refuses a role it no longer
+grants once it has read the store. A statement already running finishes.
+The fence is the same pattern as the password reset's session epoch below,
+which ends every session instead.
+
+A `REVOKE ROLE` run as SQL on the gateway (NSQL-GOV-004, metadata 0136)
+changes the same tables through `change_role_grant`, which cannot reach this
+session store. Since 0137 it records the affected users (the user, or every
+holder of the grantee role or of a role inheriting it) in
+`lakespace_session_role_fences` in the revoke's transaction. The outbox
+worker claims each event with a lease and fencing token, sets those users'
+role epoch to a token derived from the event
+(`SessionStore.fence_role_change`, which leaves a pending app-side change's
+mark in place) and records a receipt (`auth/session_role_fences.py`). Their
+sessions then take step 3: no active role until the next request re-reads
+the store as the user. Redelivery sets the same epoch and changes nothing.
+Until the worker applies the event (about a second; longer while the outbox
+worker is down) the web session keeps its cached roles; the gateway refuses
+the revoked role once it has read the store
+([POLICY_STORE.md](POLICY_STORE.md#roles-granted-in-sql-0136)).
 
 ## Sessions and password changes
 
@@ -319,7 +417,3 @@ administrator's reset or a password set through the user administration ends
 every session of that user: the session epoch is fenced before the store
 changes and released after it commits, so an unconfirmed change keeps
 sign-in refused rather than leaving old sessions open.
-
-### W5 password history follow-up
-
-Enforce the last-three-passwords rule in the PG user store for creation, administrative reset and self-service change before advertising it in Profile. Cover concurrent changes and confirm the check never exposes a hash or password. Until then, new passwords use 12 to 1024 characters, including a number. Existing sign-ins continue to use their stored verifier.
