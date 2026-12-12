@@ -26,7 +26,10 @@
 #
 # Images come from a run of the Release images workflow (.github/workflows/
 # images.yml) for this machine's architecture: LAKESPACE_IMAGES_RUN=<run id>,
-# or the newest successful run on main (LAKESPACE_IMAGES_BRANCH). --build builds them
+# or the newest successful run on main (LAKESPACE_IMAGES_BRANCH). Each is
+# pulled from ghcr.io/<owner>/lakespace-<image>:<commit> (after a one-time
+# `docker login ghcr.io`; only changed layers download), else loaded from
+# the run's artifact. --build builds them
 # locally with BuildKit instead (the gateway is a release Rust build: slow,
 # and its build cache needs several GiB; it is pruned after each build).
 #
@@ -106,10 +109,21 @@ load_images() {
   # The trap clears itself: a RETURN trap stays set and would fire again
   # when the caller returns, after $tmp is gone ("tmp: unbound variable").
   trap 'rm -rf "$tmp"; trap - RETURN' RETURN
+  local registry
+  registry=ghcr.io/$(gh repo view --json owner -q .owner.login | tr '[:upper:]' '[:lower:]')
   for image in $images; do
     docker image inspect "lakespace-$image:$tag" >/dev/null 2>&1 && continue
     # Peak: the compressed download plus the loaded image.
     case $image in backend|notebook-runtime) need_space 3 ;; *) need_space 1 ;; esac
+    # The registry sends only the layers this machine lacks. Without a
+    # `docker login ghcr.io` (the packages are private) or for a run from
+    # before the registry push, the run's artifact is loaded instead.
+    if docker pull -q "$registry/lakespace-$image:$tag" >/dev/null 2>&1; then
+      docker tag "$registry/lakespace-$image:$tag" "lakespace-$image:$tag"
+      docker rmi "$registry/lakespace-$image:$tag" >/dev/null
+      say "pulled lakespace-$image:$tag ($(arch)) from $registry"
+      continue
+    fi
     say "loading lakespace-$image:$tag ($(arch)) from run $run"
     download_artifact "$run" "lakespace-$image-$(arch)" "$tmp/$image.zip"
     unzip -p "$tmp/$image.zip" "lakespace-$image.tar.gz" | gunzip -c | docker load -q

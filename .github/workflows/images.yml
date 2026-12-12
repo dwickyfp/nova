@@ -1,11 +1,13 @@
 name: Release images
 
 # Builds the four LakeSpace images the production Compose runs
-# (deploy/production/compose.yaml) for amd64 and arm64 and keeps each as a
-# workflow artifact: `docker save` output, gzip-compressed. Nothing is pushed
-# to a registry. scripts/prod-local-up.sh loads the images for the host's
-# architecture from a run of this workflow (resumable artifact download), so a laptop
-# never compiles the engine. Every image is tagged with the short commit.
+# (deploy/production/compose.yaml) for amd64 and arm64. Each is pushed to
+# the GitHub Container Registry as ghcr.io/<owner>/lakespace-<image>:<commit>
+# (one tag for both architectures; packages private) and kept as a workflow
+# artifact (`docker save` output, gzip-compressed) as a fallback.
+# scripts/prod-local-up.sh pulls from the registry, which fetches only the
+# layers that changed, or loads the artifact, so a laptop never compiles the
+# engine. Every image is tagged with the short commit (12 characters).
 on:
   push:
     branches: [main]
@@ -30,6 +32,7 @@ concurrency:
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   build:
@@ -50,6 +53,10 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Sign in to the registry
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build
         run: |
           tag="lakespace-${{ matrix.image }}:${GITHUB_SHA::12}"
@@ -57,6 +64,11 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" "${{ matrix.context }}"
           docker save "$tag" | gzip -1 > "$RUNNER_TEMP/lakespace-${{ matrix.image }}.tar.gz"
           ls -l "$RUNNER_TEMP/lakespace-${{ matrix.image }}.tar.gz"
+      - name: Push this architecture
+        run: |
+          remote="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lakespace-${{ matrix.image }}:${GITHUB_SHA::12}-${{ matrix.arch }}"
+          docker tag "lakespace-${{ matrix.image }}:${GITHUB_SHA::12}" "$remote"
+          docker push -q "$remote"
       - uses: actions/upload-artifact@v4
         with:
           name: lakespace-${{ matrix.image }}-${{ matrix.arch }}
@@ -64,3 +76,24 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+
+  # One tag for both architectures: `docker pull` picks the host's.
+  manifest:
+    name: ${{ matrix.image }} (both architectures)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend, gateway, notebook-runtime]
+    steps:
+      - name: Sign in to the registry
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tag
+        run: |
+          base="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lakespace-${{ matrix.image }}:${GITHUB_SHA::12}"
+          docker buildx imagetools create -t "$base" "$base-amd64" "$base-arm64"
+          docker buildx imagetools inspect "$base"
