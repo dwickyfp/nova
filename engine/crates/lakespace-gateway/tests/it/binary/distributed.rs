@@ -372,19 +372,26 @@ async fn reads_run_on_a_cluster_of_worker_processes() {
         all,
         "the query submitted as exec-2 started"
     );
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    clear_evidence(&evidence);
+    // A joining executor registers on its own schedule (process start, then
+    // its first heartbeat): later queries run until it takes tasks, within a
+    // bound, instead of after a fixed pause a slow host may not meet.
+    let joined = Instant::now();
+    let mut ran = BTreeSet::new();
+    while !ran.contains("exec-2") && joined.elapsed() < Duration::from_secs(60) {
+        clear_evidence(&evidence);
+        assert_eq!(query(&mut full, &sql()).await.unwrap(), all);
+        ran = executors_in(&evidence);
+    }
+    assert!(
+        ran.contains("exec-2"),
+        "the new executor took tasks within 60 s: {ran:?}"
+    );
     let mut three_ms = vec![];
     for _ in 0..REPS {
         let (ms, rows) = timed(&mut full, &sql()).await;
         assert_eq!(rows, all);
         three_ms.push(ms);
     }
-    let ran = executors_in(&evidence);
-    assert!(
-        ran.contains("exec-2"),
-        "the new executor took tasks: {ran:?}"
-    );
     for name in ["scheduler", "exec-0", "exec-1", "exec-2"] {
         assert!(workers.running(name), "{name} kept running");
     }
