@@ -139,8 +139,7 @@ async function mount(dark = false, assistant = false) {
   );
 }
 async function openCandidate() {
-  await page.getByRole("tab", { name: "Opportunities", exact: true }).click();
-  await page.getByRole("button", { name: "histogram candidate-1" }).click();
+  await page.getByRole("button", { name: "Review change" }).click();
 }
 it("binds approval to the displayed version and distinguishes estimates from evidence", async () => {
   const view = await mount();
@@ -198,6 +197,9 @@ it("supports keyboard navigation, empty and error states", async () => {
   vi.mocked(autopilot.list).mockResolvedValue({ items: [], next_cursor: null });
   const view = await mount();
   await expect
+    .element(view.getByText("No suggestions right now"))
+    .toBeVisible();
+  await expect
     .element(view.getByRole("tab", { name: "Overview", exact: true }))
     .toBeVisible();
   const tab = view.container.querySelector(
@@ -231,6 +233,9 @@ it.each([false, true])(
     await openCandidate();
     await expect
       .element(view.getByRole("heading", { name: "Proposed change" }))
+      .toBeVisible();
+    await expect
+      .element(view.getByRole("button", { name: "Back to suggestions" }))
       .toBeVisible();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
       window.innerWidth + 1,
@@ -305,4 +310,149 @@ it("saves the collection setting from the policy checkbox", async () => {
   await expect
     .poll(() => vi.mocked(autopilot.policy).mock.lastCall?.[0])
     .toMatchObject({ mode: "GOVERNED", collection_enabled: false });
+});
+
+const record = (id: string, state: string, extra: Partial<RecordItem> = {}) => ({
+  ...candidate,
+  id,
+  state,
+  priority: undefined,
+  evidence_ids: ["e1", "e2"],
+  proposed_at: "2026-12-10T08:00:00Z",
+  scope: {
+    principal: "priya",
+    active_role: "DATA_SCIENTIST",
+    security_context_version: 1,
+    catalog: "lakespace",
+    database: "ml_db",
+    policy_revision: null,
+    settings_hash: "h",
+  },
+  ...extra,
+});
+
+it("leads with suggestion cards and filters open, applied and dismissed", async () => {
+  vi.mocked(autopilot.list).mockResolvedValue({
+    items: [
+      record("s1", "READY_APPROVAL", { kind: "MATERIALIZED_VIEW", targets: ["sales_db.orders"] }),
+      record("s2", "BLOCKED", { kind: "TABLE_OPTIMIZE", targets: ["events_db.events"], reason: "owner_role_cannot_run" }),
+      record("s3", "SUCCESS", { kind: "STATISTICS" }),
+      record("s4", "REJECTED", { kind: "PARTITION" }),
+    ],
+    next_cursor: null,
+  });
+  const view = await mount();
+  const cards = view.getByRole("article");
+  await expect.element(cards.first()).toBeVisible();
+  expect(cards.all()).toHaveLength(2);
+  await expect
+    .element(view.getByRole("heading", { name: "Add a materialized view over sales_db.orders" }))
+    .toBeVisible();
+  await expect
+    .element(view.getByText("ml_db · runs as priya, DATA_SCIENTIST").first())
+    .toBeVisible();
+  await expect.element(view.getByText("Needs review")).toBeVisible();
+  await expect.element(view.getByText("Why: Owner role cannot run")).toBeVisible();
+  await expect.element(view.getByText("2 records").first()).toBeVisible();
+  // One primary per view: only the first open card's Review change is Lake.
+  const reviews = view.getByRole("button", { name: "Review change" }).all();
+  expect(reviews).toHaveLength(2);
+  expect(reviews[0].element().className).toContain("bg-primary");
+  expect(reviews[1].element().className).not.toContain("bg-primary");
+  await expect
+    .element(view.getByRole("radio", { name: /Open\s*2/ }))
+    .toHaveAttribute("aria-checked", "true");
+  await view.getByRole("radio", { name: /Applied\s*1/ }).click();
+  await expect.element(view.getByText("Faster after the change")).toBeVisible();
+  expect(view.getByRole("button", { name: "Dismiss" }).all()).toHaveLength(0);
+  await expect.element(view.getByRole("button", { name: "View details" })).toBeVisible();
+  await view.getByRole("radio", { name: /Dismissed\s*1/ }).click();
+  await expect.element(view.getByText("Dismissed", { exact: true }).last()).toBeVisible();
+  expect(view.getByRole("article").all()).toHaveLength(1);
+});
+
+it("dismisses only after confirmation, bound to the card's version", async () => {
+  vi.mocked(autopilot.list).mockResolvedValue({
+    items: [record("s1", "PROPOSED", { version: 7 })],
+    next_cursor: null,
+  });
+  const view = await mount();
+  await view.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog", { name: "Dismiss this suggestion?" }))
+    .toBeVisible();
+  await expect.element(page.getByText(/Recorded in Audit as you, ACCOUNTADMIN/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(autopilot.mutate).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await page.getByRole("button", { name: "Dismiss suggestion" }).click();
+  await expect
+    .poll(() => vi.mocked(autopilot.mutate).mock.lastCall)
+    .toEqual(["s1", "reject", 7, expect.any(String)]);
+});
+
+it("keeps the dialog open with a plain message when the version changed", async () => {
+  vi.mocked(autopilot.list).mockResolvedValue({
+    items: [record("s1", "PROPOSED")],
+    next_cursor: null,
+  });
+  vi.mocked(autopilot.mutate).mockRejectedValue(new Error("candidate_version_changed"));
+  const view = await mount();
+  await view.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await page.getByRole("button", { name: "Dismiss suggestion" }).click();
+  await expect
+    .element(page.getByText(/This suggestion changed after you opened it/))
+    .toBeVisible();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+});
+
+it("asks before applying a validated change", async () => {
+  vi.mocked(autopilot.detail).mockResolvedValue({
+    ...candidate,
+    state: "READY_AUTO",
+  });
+  await mount();
+  await openCandidate();
+  await page.getByRole("button", { name: "Apply validated change" }).click();
+  await expect
+    .element(page.getByRole("dialog", { name: "Apply this change?" }))
+    .toBeVisible();
+  expect(autopilot.mutate).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(autopilot.mutate).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Apply validated change" }).click();
+  await page.getByRole("button", { name: "Apply change" }).click();
+  await expect
+    .poll(() => vi.mocked(autopilot.mutate).mock.lastCall)
+    .toEqual(["candidate-1", "apply", 4, expect.any(String)]);
+});
+
+it("hides lifecycle actions from roles that cannot change suggestions", async () => {
+  useAuthStore.getState().auth.setUser({
+    username: "ops",
+    roles: ["OPS_ADMIN"],
+    activeRole: "OPS_ADMIN",
+    securityContextVersion: 1,
+  });
+  vi.mocked(autopilot.list).mockResolvedValue({
+    items: [record("s1", "READY_APPROVAL")],
+    next_cursor: null,
+  });
+  const view = await mount();
+  await expect.element(view.getByRole("button", { name: "Review change" })).toBeVisible();
+  expect(view.getByRole("button", { name: "Dismiss" }).all()).toHaveLength(0);
+  expect(view.getByRole("button", { name: "Policies" }).all()).toHaveLength(0);
+  await openCandidate();
+  await expect
+    .element(view.getByRole("heading", { name: "Proposed change" }))
+    .toBeVisible();
+  expect(view.getByRole("button", { name: "Approve this version" }).all()).toHaveLength(0);
+});
+
+it("shows a danger callout when suggestions fail and keeps the workload", async () => {
+  vi.mocked(autopilot.list).mockRejectedValue(new Error("Monitoring access unavailable"));
+  const view = await mount();
+  await expect.element(view.getByText("Suggestions didn't load")).toBeVisible();
+  await expect.element(view.getByText("Workload evidence")).toBeVisible();
 });

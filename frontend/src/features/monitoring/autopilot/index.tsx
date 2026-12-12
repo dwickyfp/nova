@@ -1,24 +1,38 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import {
   Activity,
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ChartColumn,
   ChevronLeft,
   ChevronRight,
   Layers,
+  ListTree,
+  Play,
   RefreshCw,
+  Route,
   Settings2,
+  ShieldAlert,
+  SlidersHorizontal,
+  Table as TableIcon,
+  X,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { ApiError } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { EmptyState } from "@/components/ui/empty-state";
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -48,10 +62,13 @@ import {
   Callout,
   IconTile,
   InlineStat,
+  LakeEmpty,
   SectionHeading,
+  Segmented,
   SkeletonRows,
   StatsStrip,
   TableCard,
+  type Tone,
 } from "../components/lake-kit";
 import {
   DialogTitleRow,
@@ -67,11 +84,11 @@ import {
   type RecordItem,
 } from "./api";
 
+/** The workload views below the suggestions. Opportunities are the suggestions themselves. */
 const views = [
   ["overview", "Overview"],
   ["families", "Families"],
   ["incidents", "Regressions"],
-  ["opportunities", "Opportunities"],
   ["experiments", "Experiments"],
   ["jobs", "Activity"],
 ] as const;
@@ -112,7 +129,407 @@ function useScope() {
       user?.securityContextVersion,
     ],
     admin: user?.activeRole === "ACCOUNTADMIN",
+    role: user?.activeRole,
   };
+}
+
+/* ------------------------------------------------------------ suggestions */
+
+type Group = "open" | "applied" | "dismissed";
+type Operation = "experiment" | "approve" | "reject" | "apply";
+
+/** Where each candidate state sits in the frame's Open · Applied · Dismissed filter. */
+const APPLIED_STATES = new Set([
+  "APPLYING",
+  "APPLIED",
+  "VERIFYING",
+  "SUCCESS",
+  "NO_IMPROVEMENT",
+  "REGRESSED",
+  "ROLLED_BACK",
+  "FAILED",
+]);
+const groupOf = (state?: string): Group =>
+  state === "REJECTED"
+    ? "dismissed"
+    : APPLIED_STATES.has(state ?? "")
+      ? "applied"
+      : "open";
+/** States the backend lets an administrator dismiss (reject). */
+const DISMISSABLE = new Set([
+  "PROPOSED",
+  "READY_APPROVAL",
+  "APPROVED",
+  "READY_AUTO",
+  "BLOCKED",
+  "INCONCLUSIVE",
+]);
+
+/** Plain status label and tone for a suggestion (RULES 4: dot plus label). */
+const SUGGESTION_STATUS: Record<string, [StatusTone, string]> = {
+  PROPOSED: ["info", "Not tested yet"],
+  VALIDATING: ["info", "Testing"],
+  INCONCLUSIVE: ["warning", "Test inconclusive"],
+  BLOCKED: ["warning", "Blocked"],
+  READY_APPROVAL: ["info", "Needs review"],
+  READY_AUTO: ["success", "Ready to apply"],
+  APPROVED: ["success", "Approved"],
+  REJECTED: ["neutral", "Dismissed"],
+  APPLYING: ["info", "Applying"],
+  APPLIED: ["success", "Applied"],
+  VERIFYING: ["info", "Checking the result"],
+  SUCCESS: ["success", "Faster after the change"],
+  NO_IMPROVEMENT: ["neutral", "No improvement"],
+  REGRESSED: ["danger", "Slower after the change"],
+  ROLLED_BACK: ["neutral", "Rolled back"],
+  FAILED: ["danger", "Failed"],
+};
+function SuggestionStatus({ state }: { state?: string }) {
+  const [tone, label] = SUGGESTION_STATUS[state ?? ""] ?? [
+    "neutral",
+    state ? human(state) : "Unavailable",
+  ];
+  return (
+    <StatusBadge tone={tone} className="shrink-0">
+      {label}
+    </StatusBadge>
+  );
+}
+
+/** Icon tiles tell kinds of change apart, not states (RULES 4). */
+const KIND: Record<string, { icon: LucideIcon; tone: Tone; title: (t: string) => string }> = {
+  STATISTICS: { icon: ChartColumn, tone: "teal", title: (t) => `Refresh statistics on ${t}` },
+  HISTOGRAM: { icon: ChartColumn, tone: "teal", title: (t) => `Collect a histogram on ${t}` },
+  MATERIALIZED_VIEW: { icon: Layers, tone: "lake", title: (t) => `Add a materialized view over ${t}` },
+  REFRESH_POLICY: { icon: Layers, tone: "lake", title: (t) => `Change how often ${t} refreshes` },
+  PLAN_BASELINE: { icon: Route, tone: "slate", title: (t) => `Keep the current plan for queries on ${t}` },
+  NATIVE_FEEDBACK: { icon: Route, tone: "slate", title: (t) => `Let the engine learn from queries on ${t}` },
+  RESOURCE_GROUP: { icon: Route, tone: "slate", title: (t) => `Move queries on ${t} to another resource group` },
+  ADD_INDEX: { icon: ListTree, tone: "slate", title: (t) => `Add an index on ${t}` },
+  PARTITION: { icon: SlidersHorizontal, tone: "green", title: (t) => `Partition ${t}` },
+  SORT_KEY: { icon: SlidersHorizontal, tone: "green", title: (t) => `Change the sort order of ${t}` },
+  BUCKETING: { icon: SlidersHorizontal, tone: "green", title: (t) => `Change how ${t} is bucketed` },
+  TABLE_OPTIMIZE: { icon: SlidersHorizontal, tone: "green", title: (t) => `Compact or cluster ${t}` },
+  APPLICATION_SQL: { icon: TableIcon, tone: "amber", title: (t) => `Change the query that reads ${t}` },
+  DESTRUCTIVE: { icon: ShieldAlert, tone: "rose", title: (t) => `Remove ${t}` },
+  SECURITY_POLICY: { icon: ShieldAlert, tone: "rose", title: (t) => `Change the access policy on ${t}` },
+};
+function targetsText(row: RecordItem) {
+  const targets = row.targets ?? [];
+  if (!targets.length) return "its tables";
+  return targets.length === 1
+    ? targets[0]
+    : `${targets[0]} and ${targets.length - 1} more`;
+}
+function suggestionTitle(row: RecordItem) {
+  const kind = KIND[row.kind ?? ""];
+  if (kind) return kind.title(targetsText(row));
+  const name = human(row.kind ?? row.detector ?? "change");
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} on ${targetsText(row)}`;
+}
+function suggestionScope(row: RecordItem) {
+  if (!row.scope) return null;
+  return `${row.scope.database} · runs as ${row.scope.principal}, ${row.scope.active_role ?? "role unavailable"}`;
+}
+const shortDate = (value?: string) =>
+  value
+    ? new Date(value).toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : "—";
+
+/** Backend refusals in plain words; anything unknown keeps the server's message. */
+const PLAIN_ERRORS: Record<string, string> = {
+  candidate_version_changed:
+    "This suggestion changed after you opened it. Close this and review it again.",
+  candidate_not_ready_to_apply:
+    "This suggestion is no longer ready to apply. Close this and review it again.",
+  candidate_not_ready_for_approval:
+    "This suggestion is no longer waiting for approval. Close this and review it again.",
+  candidate_not_ready_for_experiment:
+    "This suggestion can't be tested in its current state.",
+  approval_evidence_or_policy_changed:
+    "The evidence or the policy changed after approval. Run a new sandbox experiment first.",
+  idempotency_key_reused_with_different_request:
+    "Another request is already recorded for this action. Close this and try again.",
+  candidate_not_found: "This suggestion no longer exists.",
+};
+function plainError(error: Error) {
+  const code = error.message.trim();
+  if (PLAIN_ERRORS[code]) return PLAIN_ERRORS[code];
+  if (/^Transition \w+ to \w+ is not allowed$/.test(code))
+    return "This suggestion's state changed. Close this and review it again.";
+  if (error instanceof ApiError && error.status === 403)
+    return "Activate ACCOUNTADMIN to change Autopilot suggestions.";
+  return code;
+}
+
+/**
+ * Confirm before applying or dismissing (RULES 9a). One idempotency key per
+ * dialog, so a retry after an uncertain outcome cannot record a second action.
+ */
+function ConfirmOperation({
+  row,
+  operation,
+  onClose,
+  onDone,
+}: {
+  row: RecordItem;
+  operation: "apply" | "reject";
+  onClose: () => void;
+  onDone?: () => void;
+}) {
+  const scope = useScope();
+  const client = useQueryClient();
+  const [key] = useState(() => crypto.randomUUID());
+  const mutation = useMutation({
+    mutationFn: () => autopilot.mutate(row.id, operation, row.version ?? 0, key),
+    onSuccess: () => {
+      toast.success(
+        operation === "apply"
+          ? "Apply started. The result shows on the suggestion under Applied."
+          : "Suggestion dismissed",
+      );
+      void client.invalidateQueries({ queryKey: scope.key });
+      onClose();
+      onDone?.();
+    },
+  });
+  const apply = operation === "apply";
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !mutation.isPending) onClose();
+      }}
+    >
+      <DialogContent placement="top" className="top-[180px] sm:max-w-[440px]">
+        <DialogTitleRow
+          tile={<IconTile icon={apply ? Play : X} tone={apply ? "lake" : "slate"} />}
+          title={apply ? "Apply this change?" : "Dismiss this suggestion?"}
+          description={suggestionTitle(row)}
+        />
+        <p className="type-body text-ink-secondary">
+          {apply
+            ? `Autopilot makes the tested change on ${targetsText(row)}. Afterwards it measures the same queries again and shows the result under Applied.`
+            : "It moves to Dismissed and Autopilot stops offering it. Nothing changes in your data. A dismissed suggestion can't be reopened."}
+        </p>
+        {mutation.isError ? (
+          <Callout tone="danger">{plainError(mutation.error)}</Callout>
+        ) : null}
+        <p className="type-caption text-muted-foreground">
+          Recorded in Audit as you{scope.role ? `, ${scope.role}` : ""}.
+        </p>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={mutation.isPending}>
+            Cancel
+          </Button>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+            {apply
+              ? mutation.isPending
+                ? "Applying…"
+                : "Apply change"
+              : mutation.isPending
+                ? "Dismissing…"
+                : "Dismiss suggestion"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Frame 51c stats are 160 wide; at Compact two share a row. */
+/** RULES §5b: a touch pointer gets a 44 px target on the card actions. */
+const TOUCH = "pointer-coarse:h-11 pointer-coarse:px-3";
+const STAT = "w-auto min-w-0 sm:w-40";
+
+/** Suggestion card (frame 51c `advice`): tile, title, scope, status, three stats, actions. */
+function SuggestionCard({
+  row,
+  primary,
+  admin,
+  onOpen,
+  onDismiss,
+}: {
+  row: RecordItem;
+  primary: boolean;
+  admin: boolean;
+  onOpen: () => void;
+  onDismiss: () => void;
+}) {
+  const kind = KIND[row.kind ?? ""] ?? { icon: Layers, tone: "slate" as Tone };
+  const evidence = row.evidence_ids?.length ?? 0;
+  const why =
+    row.reason && ["BLOCKED", "INCONCLUSIVE", "FAILED", "REGRESSED", "NO_IMPROVEMENT"].includes(row.state ?? "")
+      ? human(row.reason)
+      : null;
+  return (
+    <article
+      aria-label={suggestionTitle(row)}
+      className={cn(
+        "flex min-w-0 flex-col gap-2.5 rounded-xl border bg-surface px-4 py-3.5",
+        primary ? "border-ring" : "border-border",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <IconTile icon={kind.icon} tone={kind.tone} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 className="line-clamp-2 type-body-medium text-foreground sm:truncate">
+            {suggestionTitle(row)}
+          </h3>
+          <p className="truncate type-caption text-muted-foreground">
+            {suggestionScope(row) ?? row.id.slice(0, 16)}
+          </p>
+        </div>
+        <SuggestionStatus state={row.state} />
+      </div>
+      {why ? (
+        <p className="type-caption text-ink-secondary">
+          Why: {why.charAt(0).toUpperCase()}
+          {why.slice(1)}
+        </p>
+      ) : null}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+        <div className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-2 max-sm:w-full sm:flex sm:flex-wrap">
+          <InlineStat
+            className={STAT}
+            label="Tables affected"
+            value={row.targets?.length ? row.targets.length.toLocaleString() : "—"}
+          />
+          {row.priority ? (
+            <InlineStat
+              className={STAT}
+              label="Expected gain (estimate)"
+              value={`about ${Math.round(row.priority.estimated_gain * 100)}%`}
+            />
+          ) : (
+            <InlineStat
+              className={STAT}
+              label="Evidence"
+              value={evidence === 1 ? "1 record" : `${evidence.toLocaleString()} records`}
+            />
+          )}
+          <InlineStat className={STAT} label="Proposed" value={shortDate(row.proposed_at)} />
+        </div>
+        <div className="hidden flex-1 sm:block" />
+        <div className="flex items-center gap-2 max-sm:w-full max-sm:justify-end">
+          {admin && DISMISSABLE.has(row.state ?? "") ? (
+            <Button variant="ghost" size="sm" className={TOUCH} onClick={onDismiss}>
+              Dismiss
+            </Button>
+          ) : null}
+          <Button variant={primary ? "default" : "outline"} size="sm" className={TOUCH} onClick={onOpen}>
+            {groupOf(row.state) === "open" ? "Review change" : "View details"}
+          </Button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+const EMPTY: Record<Group, [string, string]> = {
+  open: [
+    "No suggestions right now",
+    "Autopilot suggests a change once it has seen enough runs of a query. New suggestions appear here.",
+  ],
+  applied: ["Nothing applied yet", "Changes someone applies appear here with their result."],
+  dismissed: ["Nothing dismissed", "Suggestions someone dismisses appear here."],
+};
+
+function Suggestions({ onOpen }: { onOpen: (id: string) => void }) {
+  const scope = useScope();
+  const [group, setGroup] = useState<Group>("open");
+  const [dismiss, setDismiss] = useState<RecordItem | null>(null);
+  const query = useInfiniteQuery({
+    queryKey: [...scope.key, "suggestions"],
+    queryFn: ({ pageParam, signal }) =>
+      autopilot.list("opportunities", pageParam, signal, 100),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const counts: Record<Group, number> = { open: 0, applied: 0, dismissed: 0 };
+  for (const item of items) counts[groupOf(item.state)] += 1;
+  const shown = items.filter((item) => groupOf(item.state) === group);
+  const [emptyTitle, emptyText] = EMPTY[group];
+  return (
+    <section aria-label="Suggestions" className="flex min-w-0 flex-col gap-3">
+      <SectionHeading
+        title="Suggestions"
+        count={query.data ? counts.open : undefined}
+        right={
+          query.data ? (
+            <Segmented
+              label="Show suggestions"
+              value={group}
+              onChange={setGroup}
+              items={[
+                { value: "open", label: "Open", count: counts.open },
+                { value: "applied", label: "Applied", count: counts.applied },
+                { value: "dismissed", label: "Dismissed", count: counts.dismissed },
+              ]}
+            />
+          ) : undefined
+        }
+      />
+      {query.isPending ? (
+        <div className="rounded-xl border border-border bg-surface">
+          <SkeletonRows rows={3} height={96} label="Loading suggestions" />
+        </div>
+      ) : query.isError ? (
+        <Callout
+          tone="danger"
+          title="Suggestions didn't load"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {plainError(query.error)}
+        </Callout>
+      ) : !shown.length ? (
+        <LakeEmpty icon={Activity} title={emptyTitle} description={emptyText} />
+      ) : (
+        <div className="flex min-w-0 flex-col gap-2.5">
+          {shown.map((row, index) => (
+            <SuggestionCard
+              key={row.id}
+              row={row}
+              primary={group === "open" && index === 0}
+              admin={scope.admin}
+              onOpen={() => onOpen(row.id)}
+              onDismiss={() => setDismiss(row)}
+            />
+          ))}
+        </div>
+      )}
+      {query.hasNextPage ? (
+        <div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            {query.isFetchingNextPage ? "Loading…" : "Show more suggestions"}
+          </Button>
+        </div>
+      ) : null}
+      {dismiss ? (
+        <ConfirmOperation
+          row={dismiss}
+          operation="reject"
+          onClose={() => setDismiss(null)}
+        />
+      ) : null}
+    </section>
+  );
 }
 
 /** A titled card (RULES 5: r12, 1 px border); the body sets its own layout. */
@@ -137,7 +554,7 @@ function Panel({
 
 export function QueryAutopilot({ embedded = false }: { embedded?: boolean } = {}) {
   const scope = useScope();
-  const [view, setView] = useState("overview");
+  const [selected, setSelected] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
   const overview = useQuery({
     queryKey: [...scope.key, "overview"],
@@ -145,123 +562,155 @@ export function QueryAutopilot({ embedded = false }: { embedded?: boolean } = {}
     refetchInterval: 30000,
     retry: false,
   });
+  const client = useQueryClient();
   const actions = (
     <>
       <Button
         variant="outline"
         size="icon"
         aria-label="Refresh Autopilot"
-        onClick={() => void overview.refetch()}
+        onClick={() => void client.invalidateQueries({ queryKey: scope.key })}
         disabled={overview.isFetching}
       >
         <RefreshCw />
       </Button>
-      {scope.admin && (
+      {scope.admin && overview.data ? (
         <Button variant="outline" onClick={() => setSettings(true)}>
           <Settings2 />
           Policies
         </Button>
-      )}
+      ) : null}
     </>
   );
+  const days = overview.data?.policy.observations_days;
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {embedded ? null : (
         <MonitoringHeader
           title="Query Autopilot"
-          description="Observe workload changes, test improvements and review governed actions."
+          description="Suggested changes from recent queries, with their evidence and results."
           actions={actions}
         />
       )}
-      {overview.isPending ? (
-        <SkeletonRows rows={4} label="Loading workload observations" />
-      ) : overview.isError ? (
-        <EmptyState
-          variant="error"
-          icon={AlertTriangle}
-          title="Autopilot is unavailable"
-          description={overview.error.message}
-          action={
-            <Button variant="outline" size="sm" onClick={() => void overview.refetch()}>
-              Retry
-            </Button>
-          }
+      {selected ? (
+        <RecordDetail
+          key={selected}
+          collection="opportunities"
+          id={selected}
+          backLabel="Back to suggestions"
+          onClose={() => setSelected(null)}
         />
       ) : (
         <>
           <Callout tone="info">
-            Autopilot studies the queries that run through LakeSpace and suggests
-            changes. Nothing is applied until someone with the right role reviews
-            and applies it.
+            Autopilot studies{" "}
+            {days ? `the last ${days} days of queries` : "recent queries"} and
+            suggests changes. Nothing is applied until someone with the right
+            role reviews and applies it.
           </Callout>
-          <Tabs value={view} onValueChange={setView} className="gap-4">
-            <SectionHeading
-              title="Workload"
-              description={
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <Status value={overview.data.policy.mode} />
-                  <span>Policy version {overview.data.policy.version}</span>
-                  <span>
-                    {overview.data.collection.enabled
-                      ? "Collection on"
-                      : "Collection paused"}
-                  </span>
-                </span>
-              }
-              right={embedded ? actions : undefined}
-            />
-            <div className="min-w-0 overflow-x-auto no-scrollbar">
-              <TabsList
-                indicatorVariant="pill"
-                aria-label="Autopilot views"
-                className="w-max"
-              >
-                {views.map(([id, label]) => {
-                  const count =
-                    id === "overview" ? undefined : overview.data.counts[id];
-                  return (
-                    <TabsTrigger key={id} value={id} aria-label={label}>
-                      {label}
-                      {count !== undefined ? (
-                        <span className="type-caption font-normal text-muted-foreground tabular-nums">
-                          {count.toLocaleString()}
-                        </span>
-                      ) : null}
-                    </TabsTrigger>
-                  );
-                })}
-              </TabsList>
-            </div>
-            <TabsContent value="overview" className="mt-0">
-              <OverviewPanel data={overview.data} onView={setView} />
-            </TabsContent>
-            {views
-              .filter(([id]) => id !== "overview")
-              .map(([id, label]) => (
-                <TabsContent key={id} value={id} className="mt-0">
-                  <RecordList collection={id as Collection} label={label} />
-                </TabsContent>
-              ))}
-          </Tabs>
-          <Dialog open={settings} onOpenChange={setSettings}>
-            <DialogContent className="max-h-full overflow-y-auto">
-              <DialogTitleRow
-                tile={<IconTile icon={Settings2} tone="slate" />}
-                title="Autopilot policies"
-                description="Changes invalidate approvals bound to the previous policy."
-              />
-              <PolicyForm
-                policy={overview.data.policy}
-                onSaved={() => {
-                  setSettings(false);
-                  void overview.refetch();
-                }}
-              />
-            </DialogContent>
-          </Dialog>
+          <Suggestions onOpen={setSelected} />
+          <Workload
+            overview={overview}
+            actions={embedded ? actions : undefined}
+          />
         </>
       )}
+      {overview.data ? (
+        <Dialog open={settings} onOpenChange={setSettings}>
+          <DialogContent className="max-h-full overflow-y-auto">
+            <DialogTitleRow
+              tile={<IconTile icon={Settings2} tone="slate" />}
+              title="Autopilot policies"
+              description="Changes invalidate approvals bound to the previous policy."
+            />
+            <PolicyForm
+              policy={overview.data.policy}
+              onSaved={() => {
+                setSettings(false);
+                void overview.refetch();
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </div>
+  );
+}
+
+/** The workload figures and records the page showed before the suggestions led it. */
+function Workload({
+  overview,
+  actions,
+}: {
+  overview: UseQueryResult<Overview, Error>;
+  actions?: React.ReactNode;
+}) {
+  const [view, setView] = useState("overview");
+  if (overview.isPending)
+    return <SkeletonRows rows={4} label="Loading workload observations" />;
+  if (overview.isError)
+    return (
+      <section aria-label="Workload" className="flex min-w-0 flex-col gap-3">
+        <SectionHeading title="Workload" right={actions} />
+        <Callout
+          tone="danger"
+          title="Autopilot is unavailable"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void overview.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {plainError(overview.error)}
+        </Callout>
+      </section>
+    );
+  const data = overview.data;
+  return (
+    <section aria-label="Workload" className="flex min-w-0 flex-col gap-3 pt-2">
+      <Tabs value={view} onValueChange={setView} className="gap-4">
+        <SectionHeading
+          title="Workload"
+          description={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <Status value={data.policy.mode} />
+              <span>Policy version {data.policy.version}</span>
+              <span>
+                {data.collection.enabled ? "Collection on" : "Collection paused"}
+              </span>
+            </span>
+          }
+          right={actions}
+        />
+        <div className="min-w-0 overflow-x-auto no-scrollbar">
+          <TabsList indicatorVariant="pill" aria-label="Autopilot views" className="w-max">
+            {views.map(([id, label]) => {
+              const count = id === "overview" ? undefined : data.counts[id];
+              return (
+                <TabsTrigger key={id} value={id} aria-label={label}>
+                  {label}
+                  {count !== undefined ? (
+                    <span className="type-caption font-normal text-muted-foreground tabular-nums">
+                      {count.toLocaleString()}
+                    </span>
+                  ) : null}
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </div>
+        <TabsContent value="overview" className="mt-0">
+          <OverviewPanel data={data} onView={setView} />
+        </TabsContent>
+        {views
+          .filter(([id]) => id !== "overview")
+          .map(([id, label]) => (
+            <TabsContent key={id} value={id} className="mt-0">
+              <RecordList collection={id as Collection} label={label} />
+            </TabsContent>
+          ))}
+      </Tabs>
+    </section>
   );
 }
 function OverviewPanel({
@@ -277,7 +726,7 @@ function OverviewPanel({
         items={[
           ["families", "Observed families"],
           ["incidents", "Detected regressions"],
-          ["opportunities", "Proposed improvements"],
+          ["opportunities", "Suggestions"],
           ["experiments", "Experiments"],
         ].map(([key, label]) => ({
           label,
@@ -322,60 +771,6 @@ function OverviewPanel({
     </div>
   );
 }
-/** Opportunity card (frame 51c advice card): tile, name, scope, state, stats, Review. */
-function OpportunityCard({
-  row,
-  onOpen,
-}: {
-  row: RecordItem;
-  onOpen: () => void;
-}) {
-  const tone = AUTOPILOT_TONES[row.state ?? ""];
-  return (
-    <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface px-4 py-3.5">
-      <div className="flex items-center gap-2.5">
-        <IconTile
-          icon={Layers}
-          tone={tone === "warning" ? "amber" : tone === "danger" ? "rose" : tone === "success" ? "green" : "lake"}
-        />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <button
-            type="button"
-            onClick={onOpen}
-            className="w-fit max-w-full truncate rounded-xs text-start type-body-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {human(row.kind ?? row.detector ?? row.state)}
-            <span className="sr-only"> {row.id}</span>
-          </button>
-          <span className="truncate type-caption text-muted-foreground">
-            {[
-              row.targets?.length ? row.targets.join(", ") : null,
-              row.scope
-                ? `${row.scope.principal} as ${row.scope.active_role ?? "an unknown role"}`
-                : row.id.slice(0, 16),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </div>
-        <Status value={row.state} />
-      </div>
-      <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
-        <InlineStat className="w-40" label="Historical P95" value={row.baseline ? ms(row.baseline.historical_p95) : "—"} />
-        <InlineStat className="w-40" label="Current P95" value={row.baseline ? ms(row.baseline.current_p95) : "—"} />
-        <InlineStat
-          className="w-40"
-          label="Expected gain (estimate)"
-          value={row.priority ? pct(row.priority.estimated_gain) : "—"}
-        />
-        <div className="flex-1" />
-        <Button variant="outline" size="sm" onClick={onOpen}>
-          Review change
-        </Button>
-      </div>
-    </div>
-  );
-}
 function RecordList({
   collection,
   label,
@@ -406,27 +801,27 @@ function RecordList({
     return <SkeletonRows rows={4} label={`Loading ${label.toLowerCase()}`} />;
   if (query.isError)
     return (
-      <EmptyState
-        variant="error"
-        icon={AlertTriangle}
-        title={`Unable to load ${label.toLowerCase()}`}
-        description={query.error.message}
+      <Callout
+        tone="danger"
+        title={`${label} didn't load`}
         action={
           <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-            Retry
+            Try again
           </Button>
         }
-      />
+      >
+        {plainError(query.error)}
+      </Callout>
     );
   if (!query.data.items.length)
     return (
-      <EmptyState
+      <LakeEmpty
         icon={Activity}
         title={`No ${label.toLowerCase()} yet`}
         description={
           collection === "families"
             ? "Run queries through LakeSpace to collect workload evidence."
-            : "Records appear when sufficient evidence is collected and scheduled work runs."
+            : "Records appear when Autopilot has enough evidence and its scheduled work runs."
         }
       />
     );
@@ -455,17 +850,6 @@ function RecordList({
       </Button>
     </div>
   );
-  if (collection === "opportunities")
-    return (
-      <div className="flex flex-col gap-2.5">
-        {query.data.items.map((row) => (
-          <OpportunityCard key={row.id} row={row} onOpen={() => setSelected(row.id)} />
-        ))}
-        {cursors.length > 1 || query.data.next_cursor ? (
-          <TableCard>{pager}</TableCard>
-        ) : null}
-      </div>
-    );
   return (
     <TableCard>
       <div className="overflow-x-auto">
@@ -528,10 +912,12 @@ function RecordDetail({
   collection,
   id,
   onClose,
+  backLabel = "Back to list",
 }: {
   collection: Collection;
   id: string;
   onClose: () => void;
+  backLabel?: string;
 }) {
   const scope = useScope();
   const client = useQueryClient();
@@ -543,7 +929,7 @@ function RecordDetail({
   });
   const [operationKey, setOperationKey] = useState(() => crypto.randomUUID());
   const mutation = useMutation({
-    mutationFn: (operation: string) =>
+    mutationFn: (operation: Operation) =>
       autopilot.mutate(id, operation, query.data?.version ?? 0, operationKey),
     onSuccess: () => {
       setOperationKey(crypto.randomUUID());
@@ -551,6 +937,7 @@ function RecordDetail({
       void client.invalidateQueries({ queryKey: scope.key });
     },
   });
+  const [confirm, setConfirm] = useState<"apply" | "reject" | null>(null);
   const row = query.data;
   const approvalExpired =
     row?.state === "APPROVED" &&
@@ -561,26 +948,37 @@ function RecordDetail({
       <div>
         <Button variant="ghost" size="sm" onClick={onClose}>
           <ArrowLeft />
-          Back to list
+          {backLabel}
         </Button>
       </div>
       {query.isPending ? (
         <SkeletonRows rows={3} label="Loading record" />
       ) : query.isError ? (
-        <EmptyState
-          variant="error"
-          title="Unable to load record"
-          description={query.error.message}
-          action={<Button onClick={() => void query.refetch()}>Retry</Button>}
-        />
+        <Callout
+          tone="danger"
+          title="This record didn't load"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {plainError(query.error)}
+        </Callout>
       ) : (
         row && (
           <>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="type-title-section text-foreground">
-                {human(row.kind ?? row.detector ?? collection)}
+                {collection === "opportunities"
+                  ? suggestionTitle(row)
+                  : human(row.kind ?? row.detector ?? collection)}
               </h2>
-              <Status value={row.state ?? row.availability ?? "observing"} />
+              {collection === "opportunities" ? (
+                <SuggestionStatus state={row.state} />
+              ) : (
+                <Status value={row.state ?? row.availability ?? "observing"} />
+              )}
             </div>
             {row.canonical && (
               <SqlBox sql={row.canonical} />
@@ -705,33 +1103,27 @@ function RecordDetail({
                       )}
                       {["READY_AUTO", "APPROVED"].includes(row.state ?? "") && (
                         <Button
+                          variant={approvalExpired ? "outline" : "default"}
                           disabled={mutation.isPending || approvalExpired}
-                          onClick={() => mutation.mutate("apply")}
+                          onClick={() => setConfirm("apply")}
                         >
                           Apply validated change
                         </Button>
                       )}
-                      {[
-                        "PROPOSED",
-                        "READY_APPROVAL",
-                        "APPROVED",
-                        "READY_AUTO",
-                        "BLOCKED",
-                        "INCONCLUSIVE",
-                      ].includes(row.state ?? "") && (
+                      {DISMISSABLE.has(row.state ?? "") && (
                         <Button
                           variant="outline"
                           disabled={mutation.isPending}
-                          onClick={() => mutation.mutate("reject")}
+                          onClick={() => setConfirm("reject")}
                         >
-                          Reject
+                          Dismiss
                         </Button>
                       )}
                     </div>
                   )}
                   {mutation.isError && (
                     <p role="alert" className="text-status-danger">
-                      {mutation.error.message}
+                      {plainError(mutation.error)}
                     </p>
                   )}
                 </Panel>
@@ -818,6 +1210,13 @@ function RecordDetail({
             {collection === "families" &&
               scope.admin &&
               row.scope?.active_role && <EnrollmentForm row={row} />}
+            {confirm && (
+              <ConfirmOperation
+                row={row}
+                operation={confirm}
+                onClose={() => setConfirm(null)}
+              />
+            )}
           </>
         )
       )}
@@ -837,15 +1236,13 @@ function EvidenceList({ family, cohort }: { family: string; cohort: string }) {
         {query.isPending ? (
           <SkeletonRows rows={2} label="Loading evidence" />
         ) : query.isError ? (
-          <EmptyState
-            variant="error"
-            title="Unable to load evidence"
-            description={query.error.message}
-          />
+          <Callout tone="danger" title="Evidence didn't load">
+            {plainError(query.error)}
+          </Callout>
         ) : !query.data.items.length ? (
-          <EmptyState
+          <LakeEmpty
             title="No evidence captured"
-            description="No scoped evidence has been captured for this workload."
+            description="No evidence has been captured for this workload yet."
           />
         ) : (
           <ul className="flex flex-col gap-2.5">

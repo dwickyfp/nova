@@ -13,7 +13,7 @@ tabs:
 | **Running now** | Statements the engine is running at this moment. |
 | **History** | Statements that already ran through LakeSpace, newest first. |
 | **Cost** | Query counts, errors, slow queries, and duration over time. |
-| **Autopilot** | Workload changes LakeSpace has noticed, and suggested improvements. |
+| **Autopilot** | Suggested changes from recent queries, and the workload behind them. |
 
 ## Before you start
 
@@ -92,15 +92,48 @@ and for other users' queries unless your active role is `ACCOUNTADMIN`.
 
 ## Autopilot
 
-**Query Autopilot** watches the workload for queries that became slower than
-usual, and can test and apply improvements such as refreshing table statistics.
+**Query Autopilot** studies the queries of the last 7 days (the policy sets
+the number of days), notices queries that became slower than usual, and
+suggests changes such as refreshing table statistics. Nothing is applied until
+someone with the right role reviews and applies it.
 
-- **Operating mode** decides how much Autopilot may do: **Observe** (record
-  only), **Governed**, or **Autonomous**. Higher-risk changes need approval in
-  every mode.
-- Each record can be opened to see the evidence, the proposed change, and the
-  buttons to **Run sandbox experiment**, **Approve this version**, **Apply
-  validated change**, or **Reject**.
+### Suggestions
+
+The tab opens on **Suggestions**. Each card names the change and the tables it
+touches, the database and the user and role whose queries it would help, and
+its status, for example **Not tested yet**, **Needs review**, **Blocked** (with
+the reason under **Why**) or **Ready to apply**. Under that it shows **Tables
+affected**, the **Evidence** Autopilot collected (or the **Expected gain**,
+marked as an estimate) and the date it was **Proposed**.
+
+- Switch between **Open**, **Applied** and **Dismissed** to see suggestions
+  waiting for a decision, changes that were applied with their result (for
+  example **Faster after the change** or **No improvement**), and suggestions
+  someone dismissed. Each shows how many it holds.
+- Click **Review change** (or **View details** under Applied and Dismissed) to
+  see the evidence, the proposed change and the measured experiment. **Back to
+  suggestions** returns to the cards.
+- With `ACCOUNTADMIN` active, the details have **Run sandbox experiment**,
+  **Approve this version**, **Apply validated change** and **Dismiss**.
+  **Apply validated change** asks you to confirm with **Apply change**.
+- **Dismiss** is also on each open card. It asks you to confirm with **Dismiss
+  suggestion**. A dismissed suggestion moves to **Dismissed** and can't be
+  reopened; nothing changes in your data. Both actions are recorded in Audit as
+  you and your active role.
+- If a suggestion changed after you opened it, LakeSpace says so and does
+  nothing. Close the dialog and review it again.
+
+### Workload
+
+Below the suggestions, **Workload** shows the operating mode, the policy
+version and whether collection is on, with views of **Overview**,
+**Families**, **Regressions**, **Experiments** and **Activity**. Refresh
+reloads the tab, and with `ACCOUNTADMIN` active, **Policies** sets:
+
+- **Operating mode**, which decides how much Autopilot may do: **Observe**
+  (record only), **Governed**, or **Autonomous**. Higher-risk changes need
+  approval in every mode.
+- **Collect workload observations**, which pauses or resumes recording.
 
 For gateway experiments, enroll a separate execution user and role with
 privileges confined to the sandbox database. LakeSpace checks this when you

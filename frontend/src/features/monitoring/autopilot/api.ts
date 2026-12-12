@@ -55,6 +55,7 @@ export type RecordItem = {
   experiment_id?: string;
   approval_expires_at?: string;
   approved_by?: string;
+  proposed_at?: string;
   baseline?: Baseline;
   availability?: string;
   collected_at?: string;
@@ -136,9 +137,14 @@ const path = "/query-autopilot";
 export const autopilot = {
   overview: (signal?: AbortSignal) =>
     api.get<Overview>(`${path}/overview`, signal),
-  list: (collection: Collection, after: string, signal?: AbortSignal) =>
+  list: (
+    collection: Collection,
+    after: string,
+    signal?: AbortSignal,
+    limit = 25,
+  ) =>
     api.get<Page>(
-      `${path}/${collection}?${new URLSearchParams({ after, limit: "25" })}`,
+      `${path}/${collection}?${new URLSearchParams({ after, limit: String(limit) })}`,
       signal,
     ),
   detail: (collection: Collection, id: string, signal?: AbortSignal) =>
