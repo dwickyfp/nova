@@ -125,6 +125,9 @@ see what happened to your work:
 - a dashboard comment by someone else in the last 30 days that mentions you as
   **@** followed by your username, on a dashboard you can view in your active
   role.
+- an Autopilot suggestion an administrator sent you in the last 30 days,
+  because it would change a query you run. If your active role can open
+  **Queries**, **View suggestion** opens it on the **Autopilot** tab.
 
 Unread items carry a dot. Click an item to mark it read, or click **Mark all as
 read**. Choose **All**, **Unread** or **Mentions** to filter the list; items

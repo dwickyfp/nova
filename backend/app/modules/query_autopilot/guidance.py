@@ -180,3 +180,38 @@ def next_steps(detectors: set[str]) -> list[str]:
             "plan and statistics health; compare queue, CPU, scan and estimate counters."
         )
     return steps
+
+
+#: A suggestion's change in plain words, as the Autopilot tab titles it.
+SUGGESTION_TITLES = {
+    "STATISTICS": "Refresh statistics on {}",
+    "HISTOGRAM": "Collect a histogram on {}",
+    "MATERIALIZED_VIEW": "Add a materialized view over {}",
+    "REFRESH_POLICY": "Change how often {} refreshes",
+    "PLAN_BASELINE": "Keep the current plan for queries on {}",
+    "NATIVE_FEEDBACK": "Let the engine learn from queries on {}",
+    "RESOURCE_GROUP": "Move queries on {} to another resource group",
+    "ADD_INDEX": "Add an index on {}",
+    "PARTITION": "Partition {}",
+    "SORT_KEY": "Change the sort order of {}",
+    "BUCKETING": "Change how {} is bucketed",
+    "TABLE_OPTIMIZE": "Compact or cluster {}",
+    "APPLICATION_SQL": "Change the query that reads {}",
+    "DESTRUCTIVE": "Remove {}",
+    "SECURITY_POLICY": "Change the access policy on {}",
+}
+
+
+def suggestion_title(kind: str, targets: list[str] | tuple[str, ...]) -> str:
+    """``Change the query that reads sales.orders``; ``... sales.orders and 2 more``."""
+    tables = (
+        "its tables"
+        if not targets
+        else targets[0]
+        if len(targets) == 1
+        else f"{targets[0]} and {len(targets) - 1} more"
+    )
+    template = SUGGESTION_TITLES.get(kind)
+    if template:
+        return template.format(tables)
+    return f"{kind.replace('_', ' ').capitalize() or 'Change'} on {tables}"

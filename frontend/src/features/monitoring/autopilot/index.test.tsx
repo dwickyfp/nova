@@ -8,13 +8,15 @@ import { Main } from "@/components/layout/main";
 import { autopilot, type Overview, type RecordItem } from "./api";
 import { QueryAutopilot } from "./index";
 import "@/styles/index.css";
-vi.mock("./api", () => ({
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
   autopilot: {
     overview: vi.fn(),
     list: vi.fn(),
     detail: vi.fn(),
     related: vi.fn(),
     mutate: vi.fn(),
+    send: vi.fn(),
     policy: vi.fn(),
     enroll: vi.fn(),
   },
@@ -110,7 +112,7 @@ afterEach(async () => {
   document.documentElement.classList.remove("dark");
   await page.viewport(1280, 800);
 });
-async function mount(dark = false, assistant = false) {
+async function mount(dark = false, assistant = false, suggestion?: string) {
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider
@@ -124,7 +126,7 @@ async function mount(dark = false, assistant = false) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Main fixed fluid className="min-h-0 p-0">
               <div className="minimal-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
-                <QueryAutopilot />
+                <QueryAutopilot suggestion={suggestion} />
               </div>
             </Main>
           </div>
@@ -332,14 +334,20 @@ const record = (id: string, state: string, extra: Partial<RecordItem> = {}) => (
 });
 
 it("leads with suggestion cards and filters open, applied and dismissed", async () => {
-  vi.mocked(autopilot.list).mockResolvedValue({
-    items: [
-      record("s1", "READY_APPROVAL", { kind: "MATERIALIZED_VIEW", targets: ["sales_db.orders"] }),
-      record("s2", "BLOCKED", { kind: "TABLE_OPTIMIZE", targets: ["events_db.events"], reason: "owner_role_cannot_run" }),
-      record("s3", "SUCCESS", { kind: "STATISTICS" }),
-      record("s4", "REJECTED", { kind: "PARTITION" }),
-    ],
+  const all = [
+    record("s1", "READY_APPROVAL", { kind: "MATERIALIZED_VIEW", targets: ["sales_db.orders"] }),
+    record("s2", "BLOCKED", { kind: "TABLE_OPTIMIZE", targets: ["events_db.events"], reason: "owner_role_cannot_run" }),
+    record("s3", "SUCCESS", { kind: "STATISTICS" }),
+    record("s4", "REJECTED", { kind: "PARTITION" }),
+  ];
+  // The server filters by state and counts every page; the tab shows its counts.
+  vi.mocked(autopilot.list).mockImplementation(async (_c, _a, _s, _l, states = []) => ({
+    items: all.filter((item) => states.includes(item.state)),
     next_cursor: null,
+  }));
+  vi.mocked(autopilot.overview).mockResolvedValue({
+    ...overview,
+    opportunity_states: { READY_APPROVAL: 1, BLOCKED: 1, SUCCESS: 1, REJECTED: 1, APPLIED: 0 },
   });
   const view = await mount();
   const cards = view.getByRole("article");
@@ -369,6 +377,109 @@ it("leads with suggestion cards and filters open, applied and dismissed", async 
   await view.getByRole("radio", { name: /Dismissed\s*1/ }).click();
   await expect.element(view.getByText("Dismissed", { exact: true }).last()).toBeVisible();
   expect(view.getByRole("article").all()).toHaveLength(1);
+  const asked = vi.mocked(autopilot.list).mock.calls.map((call) => call[4]);
+  expect(asked).toContainEqual(["REJECTED"]);
+  expect(asked).toContainEqual(expect.arrayContaining(["APPLIED", "SUCCESS", "FAILED"]));
+  expect(asked[0]).toEqual(expect.arrayContaining(["PROPOSED", "BLOCKED", "READY_APPROVAL"]));
+});
+
+it("shows the query and measured figures from the suggestion's family", async () => {
+  vi.mocked(autopilot.list).mockResolvedValue({
+    items: [
+      record("s1", "READY_AUTO", {
+        kind: "MATERIALIZED_VIEW",
+        targets: ["sales_db.orders"],
+        family: {
+          canonical: "SELECT region, sum(amount)\nFROM sales_db.orders\nGROUP BY region",
+          classified: true,
+          tables: ["sales_db.orders"],
+          runs: 1284,
+          median_ms: 240,
+          p95_ms: 1900,
+          baseline_window: "14_days",
+          last_observed_at: "2026-12-11T08:00:00Z",
+        },
+        experiment_result: { status: "SUCCESS", improvement: 0.42, repetitions: 30 },
+      }),
+      record("s2", "BLOCKED", { kind: "TABLE_OPTIMIZE" }),
+    ],
+    next_cursor: null,
+  });
+  const view = await mount();
+  const first = view.getByRole("article").first();
+  await expect.element(first.getByText("FROM sales_db.orders")).toBeVisible();
+  await expect.element(first.getByText("Runs · 14 d")).toBeVisible();
+  await expect.element(first.getByText("1,284")).toBeVisible();
+  await expect.element(first.getByText("Median time")).toBeVisible();
+  await expect.element(first.getByText("240 ms")).toBeVisible();
+  await expect.element(first.getByText("42% faster")).toBeVisible();
+  // No record holds CPU, storage or scanned bytes: the card never shows them.
+  expect(view.container.textContent).not.toMatch(/CPU|storage|scanned/i);
+  // Without a family record the card keeps what the suggestion itself holds.
+  const second = view.getByRole("article").nth(1);
+  await expect.element(second.getByText("Tables affected")).toBeVisible();
+  expect(second.element().querySelector("[data-slot=sql-box]")).toBeNull();
+});
+
+it("sends an open suggestion to the person it runs as, after confirmation", async () => {
+  const open = record("s1", "BLOCKED", { version: 5, reason: "owner_role_cannot_run" });
+  vi.mocked(autopilot.list).mockResolvedValue({ items: [open], next_cursor: null });
+  vi.mocked(autopilot.send).mockResolvedValue({
+    opportunity_id: "s1",
+    recipient: "priya",
+    sent_by: "admin",
+    sent_at: "2026-12-12T09:00:00Z",
+    candidate_version: 5,
+  });
+  const view = await mount();
+  await view.getByRole("button", { name: "Send to priya" }).click();
+  await expect
+    .element(page.getByRole("dialog", { name: "Send to priya?" }))
+    .toBeVisible();
+  await expect.element(page.getByText(/Recorded in Audit as you, ACCOUNTADMIN/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(autopilot.send).not.toHaveBeenCalled();
+  vi.mocked(autopilot.list).mockResolvedValue({
+    items: [{ ...open, sent: { recipient: "priya", sent_by: "admin", sent_at: "2026-12-12T09:00:00Z", candidate_version: 5 } }],
+    next_cursor: null,
+  });
+  await view.getByRole("button", { name: "Send to priya" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Send to priya" }).click();
+  await expect
+    .poll(() => vi.mocked(autopilot.send).mock.lastCall)
+    .toEqual(["s1", 5, expect.any(String)]);
+  await expect.element(view.getByText("Sent to priya")).toBeVisible();
+  expect(view.getByRole("button", { name: "Send to priya" }).all()).toHaveLength(0);
+});
+
+it("offers Send only to an administrator, for someone else's open suggestion", async () => {
+  vi.mocked(autopilot.list).mockResolvedValue({
+    items: [
+      record("s1", "PROPOSED"),
+      record("s2", "PROPOSED", { scope: { ...record("x", "PROPOSED").scope!, principal: "admin" } }),
+    ],
+    next_cursor: null,
+  });
+  const view = await mount();
+  await expect.element(view.getByRole("button", { name: "Send to priya" })).toBeVisible();
+  expect(view.getByRole("button", { name: "Send to admin" }).all()).toHaveLength(0);
+  useAuthStore.getState().auth.setUser({
+    username: "ops",
+    roles: ["OPS_ADMIN"],
+    activeRole: "OPS_ADMIN",
+    securityContextVersion: 1,
+  });
+  await expect
+    .element(view.getByRole("button", { name: "Send to priya" }))
+    .not.toBeInTheDocument();
+});
+
+it("opens the suggestion a notification names", async () => {
+  await mount(false, false, "candidate-1");
+  await expect
+    .element(page.getByRole("button", { name: "Back to suggestions" }))
+    .toBeVisible();
+  expect(autopilot.detail).toHaveBeenCalledWith("opportunities", "candidate-1", expect.anything());
 });
 
 it("dismisses only after confirmation, bound to the card's version", async () => {

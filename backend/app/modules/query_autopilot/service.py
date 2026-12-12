@@ -68,6 +68,24 @@ class Conflict(ValueError):
     pass
 
 
+class NotFound(LookupError):
+    pass
+
+
+#: Suggestion states the Autopilot tab lists under Open; only these can be sent.
+OPEN_STATES = frozenset(
+    {
+        State.PROPOSED,
+        State.VALIDATING,
+        State.INCONCLUSIVE,
+        State.BLOCKED,
+        State.READY_AUTO,
+        State.READY_APPROVAL,
+        State.APPROVED,
+    }
+)
+
+
 def public_record(record: dict) -> dict:
     # Session handles and opaque payload locations belong to the worker, not UI state.
     if (
@@ -99,6 +117,66 @@ def public_record(record: dict) -> dict:
         return value
 
     return redact(record)
+
+
+def family_key(candidate: dict) -> str | None:
+    """The id of the family record a suggestion came from: digest([family, cohort])."""
+    try:
+        cohort = Scope.model_validate(candidate["scope"]).cohort_id
+        return digest([str(candidate["family_id"]), cohort])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def family_summary(record: dict) -> dict:
+    """The figures a suggestion card shows, from its family record (aggregation.py).
+
+    Only measured values: the run count, median and p95 of the successful runs
+    in the baseline windows, and when the query last ran. The canonical text
+    is the family's, exactly as ``/families`` returns it (``None`` when the
+    gateway gave no normalized text).
+    """
+    baseline = record.get("baseline") or {}
+
+    def number(key: str) -> float | None:
+        value = baseline.get(key)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    runs = number("historical_count")
+    return {
+        "canonical": record.get("canonical"),
+        "classified": bool(record.get("classified")),
+        "tables": list(record.get("tables") or []),
+        "runs": int(runs) if runs is not None else None,
+        "median_ms": number("historical_p50"),
+        "p95_ms": number("historical_p95"),
+        "baseline_window": "seasonal" if baseline.get("seasonal") else "14_days",
+        "last_observed_at": record.get("last_observed_at"),
+    }
+
+
+def experiment_summary(record: dict) -> dict | None:
+    """The sandbox measurement behind a suggestion, when its experiment measured one."""
+    result = record.get("result") or {}
+    improvement = result.get("improvement")
+    if not isinstance(improvement, (int, float)) or isinstance(improvement, bool):
+        return None
+    return {
+        "status": result.get("status"),
+        "improvement": improvement,
+        "repetitions": result.get("repetitions"),
+    }
+
+
+def send_summary(row: dict) -> dict:
+    return {
+        "recipient": row["recipient"],
+        "sent_by": row["sender"],
+        "sent_at": row["sent_at"].isoformat()
+        if isinstance(row["sent_at"], datetime)
+        else str(row["sent_at"]),
+        "candidate_version": row["candidate_version"],
+    }
 
 
 class AutopilotService:
@@ -146,6 +224,85 @@ class AutopilotService:
             security_context_version=user.get("security_context_version"),
             session_id=user.get("session_id"),
         )
+
+    async def suggestions(self, rows: list[dict]) -> list[dict]:
+        """Suggestions with their family figures, measured gain and recorded send.
+
+        Runs inside the caller's ``acting`` scope: every read is the caller's,
+        under the same row security as ``/families``, ``/experiments`` and the
+        sends the caller may see.
+        """
+        keys = {row["id"]: family_key(row) for row in rows}
+        families = await self.repo.get_many(
+            "families", [key for key in keys.values() if key]
+        )
+        experiments = await self.repo.get_many(
+            "experiments", [row["experiment_id"] for row in rows if row.get("experiment_id")]
+        )
+        sends = await self.repo.sends([row["id"] for row in rows])
+        enriched = []
+        for row in rows:
+            family = families.get(keys[row["id"]] or "")
+            experiment = experiments.get(row.get("experiment_id") or "")
+            send = sends.get(row["id"])
+            enriched.append(
+                {
+                    **row,
+                    "family": family_summary(family) if family else None,
+                    "experiment_result": experiment_summary(experiment) if experiment else None,
+                    "sent": send_summary(send) if send else None,
+                }
+            )
+        return enriched
+
+    async def send_to_owner(
+        self, candidate_id: str, *, version: int, idempotency_key: str, user: dict
+    ) -> tuple[dict, bool]:
+        """Send an open suggestion to the person it runs as (the scope principal).
+
+        Only an active ACCOUNTADMIN (the router checks, the store checks again).
+        The store records the send once per suggestion and audits it in the
+        same transaction; a refusal is audited here. Returns the send and
+        whether this call recorded it (a suggestion already sent returns the
+        recorded send).
+        """
+        operation_id = digest(
+            [
+                user["username"],
+                user["active_role"],
+                user["security_context_version"],
+                "send",
+                idempotency_key,
+            ]
+        )
+        with acting(request_actor(user)):
+            raw = await self.repo.get("opportunities", candidate_id)
+            if raw is not None:
+                # A suggestion is sent once: a retry, or a second administrator,
+                # gets the recorded send.
+                sent = (await self.repo.sends([candidate_id])).get(candidate_id)
+                if sent is not None:
+                    return {"opportunity_id": candidate_id, **send_summary(sent)}, False
+            reason = None
+            if raw is None:
+                reason = "candidate_not_found"
+            elif int(raw.get("version") or 0) != version:
+                reason = "candidate_version_changed"
+            elif raw.get("state") not in OPEN_STATES:
+                reason = "candidate_not_open"
+            if reason:
+                await self.audit(user, "SEND", candidate_id, status="DENIED", reason=reason)
+                if raw is None:
+                    raise NotFound(reason)
+                raise Conflict(reason)
+            try:
+                row, created = await self.repo.send(
+                    candidate_id, version=version, operation_id=operation_id
+                )
+            except ValueError as exc:
+                await self.audit(user, "SEND", candidate_id, status="DENIED", reason=str(exc))
+                raise Conflict(str(exc)) from None
+        return {"opportunity_id": candidate_id, **send_summary(row)}, created
 
     async def save_policy(self, policy: Policy, user: dict) -> Policy:
         with acting(request_actor(user)):

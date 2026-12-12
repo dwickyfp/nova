@@ -13,6 +13,8 @@ class AutopilotStructure(BaseModel):
 
     format: Literal["lakespace-autopilot/1"]
     family: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # Literals replaced by typed placeholders; absent from an older gateway.
+    canonical: str | None = Field(default=None, max_length=65536)
     tables: list[str] = Field(min_length=1)
     enrolled: list[str]
     columns: list[str]

@@ -2084,7 +2084,7 @@ fn autopilot_structure_uses_the_session_and_confines_the_snapshot_mapping() {
             .to_string()
             .into_bytes()
         };
-        let mut families = vec![];
+        let (mut families, mut canonicals) = (vec![], vec![]);
         for n in [1, 2] {
             let sql = format!("select v, count(*) as n from t where v > {n} group by v order by 1");
             let out = raw_action(&channel, token, action, request(&sql, "scratch.snapshot"))
@@ -2100,8 +2100,13 @@ fn autopilot_structure_uses_the_session_and_confines_the_snapshot_mapping() {
                     .contains(r#""scratch"."public"."snapshot""#)
             );
             families.push(shape["family"].clone());
+            canonicals.push(shape["canonical"].as_str().unwrap().to_owned());
         }
         assert_eq!(families[0], families[1]);
+        // The text the family hashes: one per family, no literal the caller wrote.
+        assert_eq!(canonicals[0], canonicals[1]);
+        assert!(canonicals[0].contains("?number"), "{}", canonicals[0]);
+        assert!(!canonicals[0].contains("> 1"), "{}", canonicals[0]);
         for (sql, target) in [
             ("delete from t", "scratch.copy"),
             ("select * from missing", "scratch.copy"),

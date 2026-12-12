@@ -287,6 +287,30 @@ require active ACCOUNTADMIN; the engine must still authorize target access.
 Mutation requests include candidate version and an idempotency key and return
 a durable operation ID.
 
+Suggestion reads (`GET /opportunities`, `GET /opportunities/{id}`) accept a
+repeated `state` filter (candidate states) and carry, per suggestion, a
+`family` summary from its family record (`digest([family_id, cohort_id])`:
+canonical text exactly as `/families` returns it, the baseline run count,
+median and p95 of successful runs, the baseline window and last observation),
+`experiment_result` (status and measured improvement, only when the bound
+experiment measured one) and `sent`. The overview adds `opportunity_states`,
+counts per state, so a client groups suggestions without reading every page.
+The gateway's workload classification (`AnalyzeAutopilotQuery`) returns the
+family id, the tables and `canonical`: the query the family id hashes, with
+aliases made canonical and every literal replaced by a typed placeholder
+(`?number`, `?string`, `?boolean`, `?null`), so no value the caller wrote is
+stored. Families recorded before this field have no canonical text. No record holds per-query CPU time, storage or scanned bytes, and the API
+does not derive them.
+
+`POST /opportunities/{id}/send` (active ACCOUNTADMIN, candidate version and
+idempotency key) sends an open suggestion to the principal it runs as. Metadata
+0138 (`query_autopilot_handoffs`) records it once per suggestion: the insert
+names the suggestion and version only, a trigger fills the recipient from the
+suggestion's scope and the sender's stamp, forced RLS admits inserts by an
+active ACCOUNTADMIN and reads by the recipient or an ACCOUNTADMIN, and the
+send is audited in the same transaction (`SEND_TO_OWNER`). The recipient's
+notification feed derives an `autopilot` item from it.
+
 `/monitoring/autopilot` provides Overview, Families, Regressions, Opportunities,
 Experiments and Activity. Query cache keys include the current principal, role,
 and security-context version. The detail view distinguishes measured outcomes

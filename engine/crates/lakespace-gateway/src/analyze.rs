@@ -244,7 +244,7 @@ pub async fn autopilot_request(
     )
     .map_err(Status::invalid_argument)?;
     Ok((
-        json!({"format":"lakespace-autopilot/1","family":result.family,"tables":result.tables,"enrolled":result.enrolled,
+        json!({"format":"lakespace-autopilot/1","family":result.family,"canonical":result.canonical,"tables":result.tables,"enrolled":result.enrolled,
        "order":result.order,"columns":columns,"aggregate":result.grouped_aggregate,"replay":result.replay}),
         AnalysisDigest {
             sha256: hex(&Sha256::digest(r.sql.as_bytes())),

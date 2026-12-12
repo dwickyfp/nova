@@ -119,6 +119,7 @@ jobs:
               tests/integration/test_metadata_assistant_tool_consents.py
               tests/integration/test_metadata_audit.py
               tests/integration/test_metadata_autopilot_acceptance_names.py
+              tests/integration/test_metadata_autopilot_handoffs.py
               tests/integration/test_metadata_catalog.py
               tests/integration/test_metadata_catalog_classified_at.py
               tests/integration/test_metadata_fresh_install.py

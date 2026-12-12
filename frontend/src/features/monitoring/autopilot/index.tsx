@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChartColumn,
+  Check,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -18,6 +19,7 @@ import {
   Play,
   RefreshCw,
   Route,
+  Send,
   Settings2,
   ShieldAlert,
   SlidersHorizontal,
@@ -77,7 +79,11 @@ import {
 } from "../components/lake-overlays";
 import {
   autopilot,
+  GROUP_STATES,
+  groupCounts,
+  groupOf,
   type Collection,
+  type Group,
   type Mode,
   type Overview,
   type Policy,
@@ -128,33 +134,15 @@ function useScope() {
       user?.activeRole,
       user?.securityContextVersion,
     ],
-    admin: user?.activeRole === "ACCOUNTADMIN",
+    admin: user?.activeRole?.toUpperCase() === "ACCOUNTADMIN",
     role: user?.activeRole,
+    username: user?.username,
   };
 }
 
 /* ------------------------------------------------------------ suggestions */
 
-type Group = "open" | "applied" | "dismissed";
 type Operation = "experiment" | "approve" | "reject" | "apply";
-
-/** Where each candidate state sits in the frame's Open · Applied · Dismissed filter. */
-const APPLIED_STATES = new Set([
-  "APPLYING",
-  "APPLIED",
-  "VERIFYING",
-  "SUCCESS",
-  "NO_IMPROVEMENT",
-  "REGRESSED",
-  "ROLLED_BACK",
-  "FAILED",
-]);
-const groupOf = (state?: string): Group =>
-  state === "REJECTED"
-    ? "dismissed"
-    : APPLIED_STATES.has(state ?? "")
-      ? "applied"
-      : "open";
 /** States the backend lets an administrator dismiss (reject). */
 const DISMISSABLE = new Set([
   "PROPOSED",
@@ -346,26 +334,157 @@ function ConfirmOperation({
 const TOUCH = "pointer-coarse:h-11 pointer-coarse:px-3";
 const STAT = "w-auto min-w-0 sm:w-40";
 
-/** Suggestion card (frame 51c `advice`): tile, title, scope, status, three stats, actions. */
+/**
+ * Send a suggestion to the person it runs as (frame 51c "Send to"). One
+ * idempotency key per dialog, so a retry cannot record a second send.
+ */
+function ConfirmSend({
+  row,
+  recipient,
+  onClose,
+}: {
+  row: RecordItem;
+  recipient: string;
+  onClose: () => void;
+}) {
+  const scope = useScope();
+  const client = useQueryClient();
+  const [key] = useState(() => crypto.randomUUID());
+  const mutation = useMutation({
+    mutationFn: () => autopilot.send(row.id, row.version ?? 0, key),
+    onSuccess: () => {
+      toast.success(`Sent to ${recipient}`);
+      void client.invalidateQueries({ queryKey: scope.key });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !mutation.isPending) onClose();
+      }}
+    >
+      <DialogContent placement="top" className="top-[180px] sm:max-w-[440px]">
+        <DialogTitleRow
+          tile={<IconTile icon={Send} tone="lake" />}
+          title={`Send to ${recipient}?`}
+          description={suggestionTitle(row)}
+        />
+        <p className="type-body text-ink-secondary">
+          {recipient} runs the query this suggestion would change. They see it
+          in their notifications. Nothing changes in your data.
+        </p>
+        {mutation.isError ? (
+          <Callout tone="danger">{plainError(mutation.error)}</Callout>
+        ) : null}
+        <p className="type-caption text-muted-foreground">
+          Recorded in Audit as you{scope.role ? `, ${scope.role}` : ""}.
+        </p>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={mutation.isPending}>
+            Cancel
+          </Button>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+            {mutation.isPending ? "Sending…" : `Send to ${recipient}`}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "1,284" runs; "14 d" is the baseline window the counts and times come from. */
+function runsLabel(row: RecordItem) {
+  return row.family?.baseline_window === "seasonal"
+    ? "Runs · same hour, weekly"
+    : "Runs · 14 d";
+}
+
+/**
+ * The three stats: measured figures from the suggestion's query family (runs,
+ * median time) and the sandbox gain when an experiment measured one. Without
+ * a family record the card keeps what the suggestion itself holds.
+ */
+function SuggestionStats({ row }: { row: RecordItem }) {
+  const family = row.family;
+  const gain = row.experiment_result?.improvement;
+  const evidence = row.evidence_ids?.length ?? 0;
+  if (!family)
+    return (
+      <>
+        <InlineStat
+          className={STAT}
+          label="Tables affected"
+          value={row.targets?.length ? row.targets.length.toLocaleString() : "—"}
+        />
+        <InlineStat
+          className={STAT}
+          label="Evidence"
+          value={evidence === 1 ? "1 record" : `${evidence.toLocaleString()} records`}
+        />
+        <InlineStat className={STAT} label="Proposed" value={shortDate(row.proposed_at)} />
+      </>
+    );
+  return (
+    <>
+      <InlineStat
+        className={STAT}
+        label={runsLabel(row)}
+        value={family.runs == null ? "—" : family.runs.toLocaleString()}
+      />
+      <InlineStat
+        className={STAT}
+        label="Median time"
+        value={family.median_ms == null ? "—" : ms(family.median_ms)}
+      />
+      {gain != null ? (
+        <InlineStat
+          className={STAT}
+          label="Measured gain"
+          value={
+            gain >= 0
+              ? `${Math.round(gain * 100)}% faster`
+              : `${Math.round(-gain * 100)}% slower`
+          }
+        />
+      ) : (
+        <InlineStat
+          className={STAT}
+          label="Last run"
+          value={shortDate(family.last_observed_at ?? undefined)}
+        />
+      )}
+    </>
+  );
+}
+
+/** Suggestion card (frame 51c `advice`): tile, title, scope, status, SQL, three stats, actions. */
 function SuggestionCard({
   row,
   primary,
   admin,
+  username,
   onOpen,
   onDismiss,
+  onSend,
 }: {
   row: RecordItem;
   primary: boolean;
   admin: boolean;
+  username?: string;
   onOpen: () => void;
   onDismiss: () => void;
+  onSend: (recipient: string) => void;
 }) {
   const kind = KIND[row.kind ?? ""] ?? { icon: Layers, tone: "slate" as Tone };
-  const evidence = row.evidence_ids?.length ?? 0;
   const why =
     row.reason && ["BLOCKED", "INCONCLUSIVE", "FAILED", "REGRESSED", "NO_IMPROVEMENT"].includes(row.state ?? "")
       ? human(row.reason)
       : null;
+  const open = groupOf(row.state) === "open";
+  const owner = row.scope?.principal;
+  const canSend = admin && open && !!owner && owner !== username;
   return (
     <article
       aria-label={suggestionTitle(row)}
@@ -392,37 +511,32 @@ function SuggestionCard({
           {why.slice(1)}
         </p>
       ) : null}
+      {row.family?.canonical ? (
+        <SqlBox sql={row.family.canonical} maxLines={6} />
+      ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
         <div className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-2 max-sm:w-full sm:flex sm:flex-wrap">
-          <InlineStat
-            className={STAT}
-            label="Tables affected"
-            value={row.targets?.length ? row.targets.length.toLocaleString() : "—"}
-          />
-          {row.priority ? (
-            <InlineStat
-              className={STAT}
-              label="Expected gain (estimate)"
-              value={`about ${Math.round(row.priority.estimated_gain * 100)}%`}
-            />
-          ) : (
-            <InlineStat
-              className={STAT}
-              label="Evidence"
-              value={evidence === 1 ? "1 record" : `${evidence.toLocaleString()} records`}
-            />
-          )}
-          <InlineStat className={STAT} label="Proposed" value={shortDate(row.proposed_at)} />
+          <SuggestionStats row={row} />
         </div>
         <div className="hidden flex-1 sm:block" />
-        <div className="flex items-center gap-2 max-sm:w-full max-sm:justify-end">
+        <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-end">
           {admin && DISMISSABLE.has(row.state ?? "") ? (
             <Button variant="ghost" size="sm" className={TOUCH} onClick={onDismiss}>
               Dismiss
             </Button>
           ) : null}
+          {row.sent ? (
+            <span className="inline-flex items-center gap-1.5 px-1 type-caption text-muted-foreground">
+              <Check aria-hidden="true" className="size-3.5" />
+              Sent to {row.sent.recipient}
+            </span>
+          ) : canSend ? (
+            <Button variant="outline" size="sm" className={TOUCH} onClick={() => owner && onSend(owner)}>
+              Send to {owner}
+            </Button>
+          ) : null}
           <Button variant={primary ? "default" : "outline"} size="sm" className={TOUCH} onClick={onOpen}>
-            {groupOf(row.state) === "open" ? "Review change" : "View details"}
+            {open ? "Review change" : "View details"}
           </Button>
         </div>
       </div>
@@ -439,42 +553,50 @@ const EMPTY: Record<Group, [string, string]> = {
   dismissed: ["Nothing dismissed", "Suggestions someone dismisses appear here."],
 };
 
-function Suggestions({ onOpen }: { onOpen: (id: string) => void }) {
+/**
+ * The suggestions in one group (Open, Applied or Dismissed). The server
+ * filters by state and counts each group, so the counts cover every page.
+ */
+function Suggestions({
+  overview,
+  onOpen,
+}: {
+  overview: UseQueryResult<Overview, Error>;
+  onOpen: (id: string) => void;
+}) {
   const scope = useScope();
   const [group, setGroup] = useState<Group>("open");
   const [dismiss, setDismiss] = useState<RecordItem | null>(null);
+  const [send, setSend] = useState<{ row: RecordItem; recipient: string } | null>(null);
   const query = useInfiniteQuery({
-    queryKey: [...scope.key, "suggestions"],
+    queryKey: [...scope.key, "suggestions", group],
     queryFn: ({ pageParam, signal }) =>
-      autopilot.list("opportunities", pageParam, signal, 100),
+      autopilot.list("opportunities", pageParam, signal, 25, GROUP_STATES[group]),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     refetchInterval: 30000,
     retry: false,
   });
-  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
-  const counts: Record<Group, number> = { open: 0, applied: 0, dismissed: 0 };
-  for (const item of items) counts[groupOf(item.state)] += 1;
-  const shown = items.filter((item) => groupOf(item.state) === group);
+  const shown = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const states = overview.data?.opportunity_states;
+  const counts = states ? groupCounts(states) : null;
   const [emptyTitle, emptyText] = EMPTY[group];
   return (
     <section aria-label="Suggestions" className="flex min-w-0 flex-col gap-3">
       <SectionHeading
         title="Suggestions"
-        count={query.data ? counts.open : undefined}
+        count={counts ? counts.open : undefined}
         right={
-          query.data ? (
-            <Segmented
-              label="Show suggestions"
-              value={group}
-              onChange={setGroup}
-              items={[
-                { value: "open", label: "Open", count: counts.open },
-                { value: "applied", label: "Applied", count: counts.applied },
-                { value: "dismissed", label: "Dismissed", count: counts.dismissed },
-              ]}
-            />
-          ) : undefined
+          <Segmented
+            label="Show suggestions"
+            value={group}
+            onChange={setGroup}
+            items={[
+              { value: "open", label: "Open", count: counts?.open },
+              { value: "applied", label: "Applied", count: counts?.applied },
+              { value: "dismissed", label: "Dismissed", count: counts?.dismissed },
+            ]}
+          />
         }
       />
       {query.isPending ? (
@@ -503,8 +625,10 @@ function Suggestions({ onOpen }: { onOpen: (id: string) => void }) {
               row={row}
               primary={group === "open" && index === 0}
               admin={scope.admin}
+              username={scope.username}
               onOpen={() => onOpen(row.id)}
               onDismiss={() => setDismiss(row)}
+              onSend={(recipient) => setSend({ row, recipient })}
             />
           ))}
         </div>
@@ -526,6 +650,13 @@ function Suggestions({ onOpen }: { onOpen: (id: string) => void }) {
           row={dismiss}
           operation="reject"
           onClose={() => setDismiss(null)}
+        />
+      ) : null}
+      {send ? (
+        <ConfirmSend
+          row={send.row}
+          recipient={send.recipient}
+          onClose={() => setSend(null)}
         />
       ) : null}
     </section>
@@ -552,9 +683,16 @@ function Panel({
   );
 }
 
-export function QueryAutopilot({ embedded = false }: { embedded?: boolean } = {}) {
+export function QueryAutopilot({
+  embedded = false,
+  suggestion,
+}: {
+  embedded?: boolean;
+  /** A suggestion to open first, e.g. from a notification. */
+  suggestion?: string;
+} = {}) {
   const scope = useScope();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(suggestion ?? null);
   const [settings, setSettings] = useState(false);
   const overview = useQuery({
     queryKey: [...scope.key, "overview"],
@@ -608,7 +746,7 @@ export function QueryAutopilot({ embedded = false }: { embedded?: boolean } = {}
             suggests changes. Nothing is applied until someone with the right
             role reviews and applies it.
           </Callout>
-          <Suggestions onOpen={setSelected} />
+          <Suggestions overview={overview} onOpen={setSelected} />
           <Workload
             overview={overview}
             actions={embedded ? actions : undefined}
@@ -980,9 +1118,36 @@ function RecordDetail({
                 <Status value={row.state ?? row.availability ?? "observing"} />
               )}
             </div>
-            {row.canonical && (
-              <SqlBox sql={row.canonical} />
+            {(row.canonical ?? row.family?.canonical) && (
+              <SqlBox sql={(row.canonical ?? row.family?.canonical)!} />
             )}
+            {row.family ? (
+              <StatsStrip
+                items={[
+                  {
+                    label: runsLabel(row),
+                    value: row.family.runs == null ? "—" : row.family.runs.toLocaleString(),
+                  },
+                  {
+                    label: "Median time",
+                    value: row.family.median_ms == null ? "—" : ms(row.family.median_ms),
+                  },
+                  {
+                    label: "p95 time",
+                    value: row.family.p95_ms == null ? "—" : ms(row.family.p95_ms),
+                  },
+                  {
+                    label: "Last run",
+                    value: shortDate(row.family.last_observed_at ?? undefined),
+                  },
+                ]}
+              />
+            ) : null}
+            {row.sent ? (
+              <p className="type-caption text-muted-foreground">
+                Sent to {row.sent.recipient} by {row.sent.sent_by} on {shortDate(row.sent.sent_at)}.
+              </p>
+            ) : null}
             {row.reason && (
               <Callout tone="warning" role="status">
                 {human(row.reason)}

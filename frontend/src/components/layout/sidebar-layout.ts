@@ -22,8 +22,13 @@ export const REQUIRED_PAGES = new Set(['/monitoring/cluster', '/monitoring/healt
 const ADMINISTRATION_ROLES = new Set(['ACCOUNTADMIN', 'SECURITYADMIN', 'OPS_ADMIN', 'user_admin', 'security_admin'])
 const ADMINISTRATION_SECTIONS = new Set<SectionKey>(['governance', 'admin'])
 
+/** Whether a role works in the administration pages (Governance, Admin, Autopilot). */
+export function isAdministrationRole(role: string | null | undefined): boolean {
+  return !!role && (ADMINISTRATION_ROLES.has(role) || ADMINISTRATION_ROLES.has(role.toUpperCase()))
+}
+
 export function availableFor(role: string | null | undefined): SectionKey[] {
-  const administrator = !!role && ADMINISTRATION_ROLES.has(role)
+  const administrator = isAdministrationRole(role)
   return SECTION_KEYS.filter((key) => administrator || !ADMINISTRATION_SECTIONS.has(key))
 }
 

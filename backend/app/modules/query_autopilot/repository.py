@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -176,7 +176,7 @@ class AutopilotRepository:
         limit: int = 100,
         family_id: str | None = None,
         cohort_id: str | None = None,
-        state: str | None = None,
+        state: str | Sequence[str] | None = None,
         since: datetime | None = None,
         created_since: datetime | None = None,
         before: datetime | None = None,
@@ -198,6 +198,31 @@ class AutopilotRepository:
     async def count(self, kind: str) -> int:
         async with self._store(read_only=True) as store:
             return await store.count(kind)
+
+    async def count_by_state(self, kind: str) -> dict[str, int]:
+        async with self._store(read_only=True) as store:
+            return await store.count_by_state(kind)
+
+    async def get_many(self, kind: str, identifiers: Sequence[str]) -> dict[str, dict]:
+        """Payloads by id. A read for display: it records no revision for a later write."""
+        async with self._store(read_only=True) as store:
+            rows = await store.get_many(kind, identifiers)
+        return {str(row["id"]): dict(row["payload"]) for row in rows}
+
+    async def sends(self, opportunity_ids: Sequence[str]) -> dict[str, dict]:
+        """The recorded send of each suggestion, as row security lets this actor see it."""
+        async with self._store(read_only=True) as store:
+            rows = await store.sends(opportunity_ids)
+        return {str(row["opportunity_id"]): dict(row) for row in rows}
+
+    async def send(
+        self, opportunity_id: str, *, version: int, operation_id: str
+    ) -> tuple[dict, bool]:
+        async with self._store() as store:
+            row, created = await store.send(
+                opportunity_id, version=version, operation_id=operation_id
+            )
+        return dict(row), created
 
     # ── Writes ────────────────────────────────────────────────────────────
 

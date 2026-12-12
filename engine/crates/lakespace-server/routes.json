@@ -2,8 +2,8 @@
  "generated_by": "backend/scripts/generate_route_manifest.py",
  "sample_parameter": "00000000-0000-4000-8000-000000000000",
  "counts": {
-  "routes": 765,
-  "public": 749,
+  "routes": 766,
+  "public": 750,
   "private": 16
  },
  "routes": [
@@ -549,6 +549,7 @@
  {"method": "PATCH", "path": "/api/v1/pipes/{name}/suspend", "module": "app.modules.pipes.router", "visibility": "public", "upstream": "web"},
  {"method": "PUT", "path": "/api/v1/query-autopilot/enrollments/{identifier}", "module": "app.modules.query_autopilot.router", "visibility": "public", "upstream": "web"},
  {"method": "POST", "path": "/api/v1/query-autopilot/opportunities", "module": "app.modules.query_autopilot.router", "visibility": "public", "upstream": "web"},
+ {"method": "POST", "path": "/api/v1/query-autopilot/opportunities/{identifier}/send", "module": "app.modules.query_autopilot.router", "visibility": "public", "upstream": "web"},
  {"method": "POST", "path": "/api/v1/query-autopilot/opportunities/{identifier}/{operation}", "module": "app.modules.query_autopilot.router", "visibility": "public", "upstream": "web"},
  {"method": "GET", "path": "/api/v1/query-autopilot/overview", "module": "app.modules.query_autopilot.router", "visibility": "public", "upstream": "web"},
  {"method": "GET", "path": "/api/v1/query-autopilot/policies", "module": "app.modules.query_autopilot.router", "visibility": "public", "upstream": "web"},

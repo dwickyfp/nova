@@ -116,6 +116,8 @@ class Baseline:
     upper_envelope: float | None
     seasonal: bool
     reason: str | None
+    #: The median of the same baseline runs as ``historical_p95``.
+    historical_p50: float | None = None
 
 
 def compare_baseline(current: Window, history: list[Window]) -> Baseline:
@@ -162,4 +164,5 @@ def compare_baseline(current: Window, history: list[Window]) -> Baseline:
         center + 3 * 1.4826 * mad if p95s else None,
         seasonal,
         None if eligible else "insufficient_complete_windows_or_samples",
+        merged.quantile(0.5),
     )

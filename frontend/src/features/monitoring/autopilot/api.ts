@@ -36,6 +36,29 @@ export type Baseline = {
   seasonal: boolean;
   reason: string | null;
 };
+/** Measured figures of the query family a suggestion came from. */
+export type FamilySummary = {
+  /** Normalized query text, as Families shows it; null when none was recorded. */
+  canonical: string | null;
+  classified: boolean;
+  tables: string[];
+  runs: number | null;
+  median_ms: number | null;
+  p95_ms: number | null;
+  baseline_window: "14_days" | "seasonal";
+  last_observed_at: string | null;
+};
+export type ExperimentResultSummary = {
+  status: string | null;
+  improvement: number;
+  repetitions: number | null;
+};
+export type SentSummary = {
+  recipient: string;
+  sent_by: string;
+  sent_at: string;
+  candidate_version: number;
+};
 export type RecordItem = {
   id: string;
   family_id?: string;
@@ -95,6 +118,10 @@ export type RecordItem = {
   parameters?: Record<string, unknown>;
   measured_gain?: number | null;
   causality?: string;
+  /** Suggestions only: their family's figures, sandbox result and send. */
+  family?: FamilySummary | null;
+  experiment_result?: ExperimentResultSummary | null;
+  sent?: SentSummary | null;
 };
 export type Measurement = {
   count: number;
@@ -123,6 +150,8 @@ export type Page = { items: RecordItem[]; next_cursor: string | null };
 export type Overview = {
   policy: Policy;
   counts: Record<string, number>;
+  /** Suggestions per state (missing on a backend that predates it). */
+  opportunity_states?: Record<string, number>;
   collection: {
     enabled: boolean;
     queued: number;
@@ -133,6 +162,44 @@ export type Overview = {
   };
   latency_basis: string;
 };
+/** The frame's Open · Applied · Dismissed filter over suggestion states. */
+export type Group = "open" | "applied" | "dismissed";
+export const GROUP_STATES: Record<Group, string[]> = {
+  open: [
+    "PROPOSED",
+    "VALIDATING",
+    "INCONCLUSIVE",
+    "BLOCKED",
+    "READY_AUTO",
+    "READY_APPROVAL",
+    "APPROVED",
+  ],
+  applied: [
+    "APPLYING",
+    "APPLIED",
+    "VERIFYING",
+    "SUCCESS",
+    "NO_IMPROVEMENT",
+    "REGRESSED",
+    "ROLLED_BACK",
+    "FAILED",
+  ],
+  dismissed: ["REJECTED"],
+};
+export const groupOf = (state?: string): Group =>
+  state === "REJECTED"
+    ? "dismissed"
+    : GROUP_STATES.applied.includes(state ?? "")
+      ? "applied"
+      : "open";
+/** Suggestions per group, from the overview's per-state counts. */
+export function groupCounts(states?: Record<string, number>) {
+  const counts: Record<Group, number> = { open: 0, applied: 0, dismissed: 0 };
+  for (const [state, count] of Object.entries(states ?? {}))
+    counts[groupOf(state)] += count;
+  return counts;
+}
+
 const path = "/query-autopilot";
 export const autopilot = {
   overview: (signal?: AbortSignal) =>
@@ -142,11 +209,12 @@ export const autopilot = {
     after: string,
     signal?: AbortSignal,
     limit = 25,
-  ) =>
-    api.get<Page>(
-      `${path}/${collection}?${new URLSearchParams({ after, limit: String(limit) })}`,
-      signal,
-    ),
+    states: string[] = [],
+  ) => {
+    const params = new URLSearchParams({ after, limit: String(limit) });
+    for (const state of states) params.append("state", state);
+    return api.get<Page>(`${path}/${collection}?${params}`, signal);
+  },
   detail: (collection: Collection, id: string, signal?: AbortSignal) =>
     api.get<RecordItem>(
       `${path}/${collection}/${encodeURIComponent(id)}`,
@@ -165,6 +233,12 @@ export const autopilot = {
   mutate: (id: string, operation: string, version: number, key: string) =>
     api.post<RecordItem>(
       `${path}/opportunities/${encodeURIComponent(id)}/${operation}`,
+      { candidate_version: version, idempotency_key: key },
+    ),
+  /** ACCOUNTADMIN: send an open suggestion to the person it runs as. */
+  send: (id: string, version: number, key: string) =>
+    api.post<{ opportunity_id: string } & SentSummary>(
+      `${path}/opportunities/${encodeURIComponent(id)}/send`,
       { candidate_version: version, idempotency_key: key },
     ),
   policy: (policy: Policy) => api.put<Policy>(`${path}/policies`, policy),

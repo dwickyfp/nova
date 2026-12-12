@@ -478,6 +478,34 @@ findings. In particular:
   consumer) was made locally: the local release gateway predates
   NSQL-GOV-004 and a rebuild did not fit the disk floor. CI's "Engine policy
   store" job runs the gateway's revoke against the migrated schema.
+- Autopilot suggestion cards, frame 51c (12 December 2026, metadata 0138,
+  [arch-14](../../arch-14-query-autopilot.md#api-and-monitoring)):
+  implemented, not yet active on prod-local (it runs the previous backend).
+  The suggestion list takes a repeated `state` filter and the overview
+  counts suggestions per state, so Open, Applied and Dismissed and the
+  Queries tab badge (open only) count every suggestion. Each suggestion
+  carries its family's canonical text (as `/families` returns it, same
+  reader and redaction), baseline run count, median (new
+  `historical_p50`, written from the next aggregation) and p95, last
+  observation, the measured sandbox gain and its recorded send. ACCOUNTADMIN
+  sends an open suggestion to the principal it runs as
+  (`query_autopilot_handoffs`: trigger-filled recipient and stamp, forced
+  RLS, once per suggestion, idempotent operation id, audited in the same
+  transaction; refusals audited by the service); the recipient's bell shows
+  an `autopilot` item with **View suggestion** for roles that read
+  Autopilot. Tested locally: unit (`test_suggestion_cards.py`,
+  `test_notifications_service.py`, all of `tests/unit/query_autopilot`),
+  mypy, changed-file ruff, eval report, frontend tsc, eslint and the
+  monitoring, layout and docs vitest suites with mocked data. Still open:
+  `test_metadata_autopilot_handoffs.py` (PG17, CI shard 1) has not run: no
+  disposable PostgreSQL 17 exists locally, so it is left to CI; no live UI check against the new
+  backend; families recorded before the gateway returned `canonical`
+  (the literal-free query text, gateway test
+  `autopilot_structure_uses_the_session_and_confines_the_snapshot_mapping`)
+  show no SQL until the query runs again; no record holds per-query CPU
+  time, storage or scanned bytes (recorded deviation in DESIGN.md §2.8);
+  sends are not pruned. The route manifest is regenerated for the send
+  route.
 - Earlier live AI/MCP/Studio timeouts, a stalled run and one creation failure
   after commit remain recorded. New passing attempts do not erase them.
 - Workspace CAS, notebook package identity, Task orphan reconciliation,

@@ -28,6 +28,7 @@ encrypted in the payload store and evidence keeps only a reference and digest.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -134,20 +135,28 @@ class AutopilotMetadataRepository:
         limit: int = 100,
         family_id: str | None = None,
         cohort_id: str | None = None,
-        state: str | None = None,
+        state: str | Sequence[str] | None = None,
         since: datetime | None = None,
         created_since: datetime | None = None,
         before: datetime | None = None,
     ) -> list[dict[str, Any]]:
-        """Rows after ``after`` in id order, filtered as the source repository filters."""
+        """Rows after ``after`` in id order, filtered as the source repository filters.
+
+        ``state`` is one state, or several (any of them).
+        """
         await self._bound()
         clauses: list[str] = ["id>%s"]
         params: list[Any] = [after]
-        for column, value in (("family_id", family_id), ("cohort_id", cohort_id),
-                              ("state", state)):
+        for column, value in (("family_id", family_id), ("cohort_id", cohort_id)):
             if value is not None:
                 clauses.append(f"{column}=%s")
                 params.append(value)
+        if isinstance(state, str):
+            clauses.append("state=%s")
+            params.append(state)
+        elif state is not None:
+            clauses.append("state=ANY(%s)")
+            params.append([str(item) for item in state])
         for clause, moment in (("updated_at>=%s", since), ("created_at>=%s", created_since),
                                ("created_at<%s", before)):
             if moment is not None:
@@ -165,6 +174,74 @@ class AutopilotMetadataRepository:
         await self._bound()
         row = await self._one(f"SELECT count(*) AS n FROM lakespace_meta.{_table(kind)}", ())
         return int(row["n"]) if row else 0
+
+    async def count_by_state(self, kind: str) -> dict[str, int]:
+        """How many rows of a collection this workload can see, per state."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            f"SELECT state, count(*) AS n FROM lakespace_meta.{_table(kind)} GROUP BY state", (),
+        )
+        return {str(row["state"]): int(row["n"]) for row in await cursor.fetchall()}
+
+    async def get_many(self, kind: str, identifiers: Sequence[str]) -> list[dict[str, Any]]:
+        """The rows of ``identifiers`` this workload can see (any order, absent ones omitted)."""
+        await self._bound()
+        if not identifiers:
+            return []
+        cursor = await self.connection.execute(
+            f"SELECT * FROM lakespace_meta.{_table(kind)} WHERE id=ANY(%s)",
+            (list(dict.fromkeys(identifiers)),),
+        )
+        return list(await cursor.fetchall())
+
+    # ── Sending a suggestion to the person it runs as (0138) ─────────────
+
+    async def send(
+        self, opportunity_id: str, *, version: int, operation_id: str,
+    ) -> tuple[dict[str, Any], bool]:
+        """Record that the acting administrator sent a suggestion to its owner.
+
+        The store fills the recipient (the principal the suggestion runs as),
+        its kind and tables from the suggestion at ``version``, and the
+        sender's stamp. One operation id records one send; a suggestion is
+        sent once, so a second send returns the first. Returns the row and
+        whether this call recorded it.
+        """
+        await self._bound()
+        row = await self._one(
+            "INSERT INTO lakespace_meta.query_autopilot_handoffs "
+            "(operation_id,opportunity_id,candidate_version) VALUES (%s,%s,%s) "
+            "ON CONFLICT DO NOTHING RETURNING *",
+            (operation_id, opportunity_id, _positive(version)),
+        )
+        if row is not None:
+            return row, True
+        existing = await self._one(
+            "SELECT * FROM lakespace_meta.query_autopilot_handoffs WHERE operation_id=%s",
+            (operation_id,),
+        )
+        if existing is not None:
+            if existing["opportunity_id"] != opportunity_id:
+                raise ValueError("idempotency_key_reused_with_different_request")
+            return existing, False
+        existing = await self._one(
+            "SELECT * FROM lakespace_meta.query_autopilot_handoffs WHERE opportunity_id=%s",
+            (opportunity_id,),
+        )
+        if existing is None:  # pragma: no cover - a row hidden by RLS is a refusal
+            raise MetadataPermissionDenied()
+        return existing, False
+
+    async def sends(self, opportunity_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """Sends of these suggestions this actor may read (row security decides)."""
+        await self._bound()
+        if not opportunity_ids:
+            return []
+        cursor = await self.connection.execute(
+            "SELECT * FROM lakespace_meta.query_autopilot_handoffs WHERE opportunity_id=ANY(%s)",
+            (list(dict.fromkeys(opportunity_ids)),),
+        )
+        return list(await cursor.fetchall())
 
     # ── Governed definitions ──────────────────────────────────────────────
 

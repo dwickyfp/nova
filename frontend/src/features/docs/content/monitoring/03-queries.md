@@ -102,14 +102,31 @@ someone with the right role reviews and applies it.
 The tab opens on **Suggestions**. Each card names the change and the tables it
 touches, the database and the user and role whose queries it would help, and
 its status, for example **Not tested yet**, **Needs review**, **Blocked** (with
-the reason under **Why**) or **Ready to apply**. Under that it shows **Tables
-affected**, the **Evidence** Autopilot collected (or the **Expected gain**,
-marked as an estimate) and the date it was **Proposed**.
+the reason under **Why**) or **Ready to apply**.
+
+Under that the card shows the query the suggestion would speed up, in its
+normalized form (values such as dates and amounts are left out), when
+Autopilot recorded one. Then come three figures, all measured from the
+query's runs:
+
+- **Runs · 14 d**: how many times the query ran successfully over the last 14
+  days Autopilot compares against. For a query that runs on a weekly pattern
+  it reads **Runs · same hour, weekly**.
+- **Median time**: the middle run time of those runs.
+- **Measured gain**, when a sandbox experiment measured one, for example
+  **42% faster**. Otherwise **Last run** shows when the query last ran.
+
+A suggestion whose query Autopilot has no figures for yet shows **Tables
+affected**, the **Evidence** Autopilot collected and the date it was
+**Proposed** instead. Autopilot does not show CPU time, storage or data
+scanned on the cards: it does not record them per query.
 
 - Switch between **Open**, **Applied** and **Dismissed** to see suggestions
   waiting for a decision, changes that were applied with their result (for
   example **Faster after the change** or **No improvement**), and suggestions
-  someone dismissed. Each shows how many it holds.
+  someone dismissed. Each shows how many it holds, counted over all
+  suggestions, and the **Autopilot** tab at the top of the page counts the
+  open ones.
 - Click **Review change** (or **View details** under Applied and Dismissed) to
   see the evidence, the proposed change and the measured experiment. **Back to
   suggestions** returns to the cards.
@@ -120,6 +137,13 @@ marked as an estimate) and the date it was **Proposed**.
   suggestion**. A dismissed suggestion moves to **Dismissed** and can't be
   reopened; nothing changes in your data. Both actions are recorded in Audit as
   you and your active role.
+- With `ACCOUNTADMIN` active, an open card also has **Send to** followed by
+  the user it runs as, for example **Send to priya**, when that is someone
+  else. Use it for a change only that person can make, such as rewriting their
+  query. Confirm with **Send to priya**: the suggestion appears in their
+  notifications, and the card shows **Sent to priya**. A suggestion is sent
+  once. The send is recorded in Audit as you and your active role; nothing
+  changes in your data.
 - If a suggestion changed after you opened it, LakeSpace says so and does
   nothing. Close the dialog and review it again.
 
