@@ -76,6 +76,8 @@ pub struct InternalCatalog {
     table: String,
     served: Sources,
     names: std::sync::RwLock<Vec<String>>,
+    /// Internal databases this process stopped serving and serves no more.
+    dropped: std::sync::RwLock<std::collections::BTreeSet<String>>,
     /// The role that created each internal database, by name.
     owners: std::sync::RwLock<BTreeMap<String, String>>,
     added: AddedProfiles,
@@ -185,6 +187,7 @@ impl InternalCatalog {
             table: "lakespace_engine.internal_databases".to_owned(),
             served,
             names: std::sync::RwLock::new(vec![]),
+            dropped: std::sync::RwLock::new(std::collections::BTreeSet::new()),
             owners: std::sync::RwLock::new(BTreeMap::new()),
             added,
             profiles,
@@ -257,6 +260,9 @@ impl InternalCatalog {
         if let Ok(mut names) = self.names.write() {
             names.retain(|n| n != name);
         }
+        if let Ok(mut dropped) = self.dropped.write() {
+            dropped.insert(name.to_owned());
+        }
         if let Ok(mut owners) = self.owners.write() {
             owners.remove(name);
         }
@@ -314,6 +320,9 @@ impl InternalCatalog {
         .await
         .map_err(|_| unavailable(&format!("reach the catalog of database {name}")))?;
         self.served.insert(name.to_owned(), Arc::new(source));
+        if let Ok(mut dropped) = self.dropped.write() {
+            dropped.remove(name);
+        }
         if let Ok(mut names) = self.names.write()
             && !names.iter().any(|n| n == name)
         {
@@ -571,6 +580,14 @@ impl InternalDatabases for InternalCatalog {
 
     fn owner(&self, database: &str) -> Option<String> {
         self.owners.read().ok()?.get(database).cloned()
+    }
+
+    fn dropped(&self, database: &str) -> bool {
+        !self.is_internal(database)
+            && self
+                .dropped
+                .read()
+                .is_ok_and(|dropped| dropped.contains(database))
     }
 
     async fn begin_drop(&self, database: &str) -> Result<()> {

@@ -635,6 +635,8 @@ fn show_schemas_lists_an_empty_schema_to_its_owner() {
 #[derive(Default)]
 struct Dropping {
     databases: Mutex<Vec<String>>,
+    /// Dropped and served no more.
+    gone: Mutex<Vec<String>>,
     log: Arc<Mutex<Vec<String>>>,
 }
 
@@ -683,7 +685,12 @@ impl InternalDatabases for Dropping {
     async fn finish_drop(&self, database: &str) -> Result<()> {
         self.log.lock().unwrap().push(format!("finish {database}"));
         self.databases.lock().unwrap().retain(|d| d != database);
+        self.gone.lock().unwrap().push(database.to_owned());
         Ok(())
+    }
+
+    fn dropped(&self, database: &str) -> bool {
+        self.gone.lock().unwrap().iter().any(|d| d == database)
     }
 }
 
@@ -776,6 +783,7 @@ fn drop_as(
             let internal = Arc::new(Dropping {
                 databases: Mutex::new(served),
                 log: log.clone(),
+                ..Default::default()
             });
             let hook = Arc::new(Recorder {
                 log: Some(log.clone()),
@@ -912,4 +920,48 @@ fn drop_database_names() {
     }
     let (out, _, _, _) = drop_as("builder", "drop database a.b", &["sales"]);
     assert_eq!(code(&out), Some(ErrorCode::SyntaxError));
+}
+
+/// The session that dropped an internal database lets go of it: the name
+/// is not mistaken for a database the deployment configures, so a second
+/// `DROP DATABASE IF EXISTS` is a notice and a query names it unknown.
+#[test]
+fn a_dropped_database_leaves_the_session_that_dropped_it() {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let internal = Arc::new(Dropping {
+                databases: Mutex::new(vec!["full".to_owned()]),
+                log: log.clone(),
+                ..Default::default()
+            });
+            let hook = Arc::new(Recorder {
+                log: Some(log.clone()),
+                ..Default::default()
+            });
+            let mut s = session("builder", hook);
+            s.set_user("ana");
+            s.set_policy_provider(Arc::new(GrantsWithStore(Arc::new(DatabaseGrants(
+                log.clone(),
+            )))));
+            s.set_internal_databases(internal);
+            rt.block_on(s.execute("show schemas in database full"))
+                .unwrap();
+            rt.block_on(s.execute("drop database full cascade"))
+                .unwrap();
+            rt.block_on(s.execute("drop database if exists full"))
+                .unwrap();
+            let notice = s.notice().unwrap_or_default();
+            assert!(notice.contains("does not exist"), "{notice}");
+            let e = rt.block_on(s.execute("drop database full")).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e:?}");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

@@ -68,6 +68,15 @@ pub trait InternalDatabases: Send + Sync {
         ))
     }
 
+    /// Whether `database` was an internal database this process stopped
+    /// serving (dropped here or elsewhere) and is not served again. A
+    /// session that attached it before still holds its catalog; it lets go
+    /// of it ([`LakeSpaceSession::attach_internal_databases`]).
+    fn dropped(&self, database: &str) -> bool {
+        let _ = database;
+        false
+    }
+
     /// Removes the internal `database`, which [`begin_drop`](Self::begin_drop)
     /// marked and whose schemas are dropped: its catalog, then its record,
     /// and stops serving it. Repeating it after a failure finishes it.
@@ -93,6 +102,17 @@ impl LakeSpaceSession {
         for (name, catalog) in internal.served() {
             if self.ctx.catalog(&name).is_none() {
                 self.ctx.register_catalog(name, catalog);
+            }
+        }
+        // A dropped internal database leaves this session too, so its name
+        // is not mistaken for a configured database and can be made again.
+        for name in self.ctx.catalog_names() {
+            if internal.dropped(&name) {
+                let _ = self
+                    .ctx
+                    .state()
+                    .catalog_list()
+                    .deregister_catalog(&name, true);
             }
         }
     }
