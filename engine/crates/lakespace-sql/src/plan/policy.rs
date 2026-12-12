@@ -295,6 +295,33 @@ pub trait GrantLookup: Send + Sync + Debug {
         ))
     }
 
+    /// `CREATE ROLE` or `DROP ROLE` as `actor`. The store checks who may (an
+    /// administrator role), never drops `accountadmin` or a role a user
+    /// holds, records the users whose sessions lose a dropped role, and
+    /// answers what changed; the next statement sees it. A store that cannot
+    /// record changes refuses.
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "CREATE ROLE and DROP ROLE need the policy store",
+        ))
+    }
+
+    /// Removes the grants by name on the internal `database` (on it, and on
+    /// `ALL` and `FUTURE` objects in it) as `actor`, before `DROP DATABASE`
+    /// drops it. The store checks who may (an administrator role or a holder
+    /// of `CREATE SCHEMA` on the database) and refuses while a row access or
+    /// masking policy is defined in it or attached to one of its tables. A
+    /// store that cannot record changes refuses.
+    async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        let _ = (database, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "DROP DATABASE needs the policy store",
+        ))
+    }
+
     /// Reads the grants again after a change made elsewhere in the store
     /// (`GRANT OWNERSHIP ... DROP CURRENT GRANTS`), so the next statement
     /// sees it. A lookup without a snapshot has nothing to read.
@@ -315,6 +342,18 @@ pub trait GrantLookup: Send + Sync + Debug {
     /// objects they are on (`SHOW GRANTS TO ROLE`), as `actor` may see them:
     /// an administrator role, or a role that holds `role`. A grant on an
     /// object that no longer exists is left out.
+    /// The roles `actor` may see (`SHOW ROLES`), sorted by name: every role
+    /// for an administrator role, otherwise the roles the user holds and its
+    /// active role, with every role these inherit, as the app's role list
+    /// shows them (policy_store_session_roles, 0122).
+    async fn roles(&self, actor: &Actor) -> Result<Vec<RoleRow>> {
+        let _ = actor;
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "SHOW ROLES needs the policy store",
+        ))
+    }
+
     async fn grants_to(&self, role: &str, actor: &Actor) -> Result<Vec<GrantRow>> {
         let _ = (role, actor);
         Err(LakeSpaceError::new(
@@ -334,6 +373,18 @@ pub enum Inspection {
     Effects,
     /// The effects with the row filter's and the masks' expressions.
     Expressions,
+}
+
+/// One role, as `SHOW ROLES` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleRow {
+    /// As the store names it: lower case.
+    pub name: String,
+    pub comment: Option<String>,
+    /// A role that comes with LakeSpace (`accountadmin` among them).
+    pub built_in: bool,
+    /// The roles it inherits directly, sorted.
+    pub inherits: Vec<String>,
 }
 
 /// One privilege granted to a role, as `SHOW GRANTS TO ROLE` lists it.
@@ -427,6 +478,30 @@ pub struct RoleChange {
     /// The role granted or revoked.
     pub role: String,
     pub grantee: RoleGrantee,
+}
+
+/// One `CREATE ROLE` or `DROP ROLE`, as the policy store records it. The
+/// name is folded to lower case, as the store keeps role names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoleDefinition {
+    /// `CREATE ROLE role [COMMENT = 'comment']`.
+    Create {
+        role: String,
+        comment: Option<String>,
+    },
+    /// `DROP ROLE role`.
+    Drop { role: String },
+}
+
+/// What a [`RoleDefinition`] changed in the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleDefined {
+    Created,
+    /// A role of that name exists; nothing changed.
+    Exists,
+    Dropped,
+    /// No role of that name exists; nothing changed.
+    Missing,
 }
 
 /// Who a role is granted to: a role, which inherits it, or a user.

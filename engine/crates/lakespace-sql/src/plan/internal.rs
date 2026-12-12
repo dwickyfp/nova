@@ -9,7 +9,15 @@
 //! `USAGE` and `CREATE SCHEMA` on it through the policy store, as the
 //! signed-in user: a store that refuses (the role is not an administrator
 //! role) leaves a notice instead of failing the statement, since the
-//! database exists. Dropping one is refused for now.
+//! database exists.
+//!
+//! `DROP DATABASE d [CASCADE | RESTRICT]` drops one: the role that created
+//! it may, as may a role the policy grants `DROP` on it. `RESTRICT`
+//! (the default) refuses while it holds anything but empty schemas;
+//! `CASCADE` drops its schemas as `DROP SCHEMA ... CASCADE` does. The
+//! grants by name on it go from the policy store first, then the database
+//! is marked as being dropped, its schemas go, and its catalog and record
+//! last; a drop that stops half way is finished by running it again.
 
 use std::sync::Arc;
 
@@ -44,6 +52,31 @@ pub trait InternalDatabases: Send + Sync {
     fn owner(&self, database: &str) -> Option<String> {
         let _ = database;
         None
+    }
+
+    /// Records that the internal `database` is being dropped, before
+    /// anything in it is: a drop that stops half way is finished by the next
+    /// `DROP DATABASE` of that name, and the name is not taken by a create
+    /// meanwhile. The database stays served until [`finish_drop`]
+    /// (Self::finish_drop). `LAKESPACE_OBJECT_NOT_FOUND` when no such
+    /// database is recorded.
+    async fn begin_drop(&self, database: &str) -> Result<()> {
+        let _ = database;
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "DROP DATABASE of an internal database is not served by this deployment",
+        ))
+    }
+
+    /// Removes the internal `database`, which [`begin_drop`](Self::begin_drop)
+    /// marked and whose schemas are dropped: its catalog, then its record,
+    /// and stops serving it. Repeating it after a failure finishes it.
+    async fn finish_drop(&self, database: &str) -> Result<()> {
+        let _ = database;
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "DROP DATABASE of an internal database is not served by this deployment",
+        ))
     }
 }
 
@@ -143,6 +176,88 @@ impl LakeSpaceSession {
         self.grant_creator(&database, &owner).await;
         self.create_public_schema(&database, &owner).await;
         Ok(())
+    }
+
+    /// `DROP DATABASE d [CASCADE | RESTRICT]` of the internal database `d`.
+    pub(super) async fn drop_internal(&self, database: &str, cascade: bool) -> Result<()> {
+        let internal = self.internal_databases.clone().ok_or_else(|| {
+            LakeSpaceError::new(ErrorCode::Internal, "no internal databases are served")
+        })?;
+        let role = self
+            .role()
+            .ok_or_else(|| LakeSpaceError::new(ErrorCode::PermissionDenied, "missing active role"))?
+            .to_owned();
+        if internal.owner(database).as_deref() != Some(role.as_str()) {
+            self.authorize(Privilege::Drop, &Securable::Database(database.to_owned()))
+                .await
+                .map_err(|e| {
+                    if e.code == ErrorCode::PermissionDenied {
+                        LakeSpaceError::new(
+                            ErrorCode::PermissionDenied,
+                            format!("only the role that created database {database} may drop it"),
+                        )
+                    } else {
+                        e
+                    }
+                })?;
+        }
+        let hook = self.table_ddl.clone().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("database {database} does not take DDL"),
+            )
+        })?;
+        // RESTRICT: nothing but empty schemas, before anything changes.
+        let held = hook.database_contents(database).await?;
+        if !cascade && !held.is_empty() {
+            let shown: Vec<&str> = held.iter().take(10).map(String::as_str).collect();
+            let more = if held.len() > shown.len() {
+                format!(" and {} more", held.len() - shown.len())
+            } else {
+                String::new()
+            };
+            return Err(LakeSpaceError::new(
+                ErrorCode::DependentObjects,
+                format!(
+                    "database {database} cannot be dropped: it holds {}{more}",
+                    shown.join(", ")
+                ),
+            )
+            .with_hint(format!(
+                "drop them first, or use DROP DATABASE {database} CASCADE"
+            )));
+        }
+        // The grants by name on it go first: the store refuses while a row
+        // access or masking policy is defined in it or attached to one of its
+        // tables, and nothing has changed yet.
+        if let Some(grants) = self.policy.as_ref().and_then(|p| p.grants()) {
+            grants
+                .drop_database_grants(database, &self.actor()?)
+                .await?;
+        }
+        // Then the intent, before any schema, table or catalog goes.
+        internal.begin_drop(database).await?;
+        let again = |e: LakeSpaceError| {
+            let cascade = if cascade { " CASCADE" } else { "" };
+            e.with_hint(format!(
+                "database {database} is being dropped: run DROP DATABASE {database}{cascade} \
+                 again to finish"
+            ))
+        };
+        let mut schemas = self
+            .ctx
+            .catalog(database)
+            .map(|c| c.schema_names())
+            .unwrap_or_default();
+        schemas.sort();
+        for schema in schemas {
+            match hook.drop_schema(database, &schema, cascade).await {
+                Ok(()) => {}
+                Err(e) if e.code == ErrorCode::ObjectNotFound => {}
+                Err(e) => return Err(again(e)),
+            }
+        }
+        internal.finish_drop(database).await.map_err(again)
     }
 
     /// Every new database holds schema `public`, owned by the creating role

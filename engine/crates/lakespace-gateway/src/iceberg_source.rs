@@ -1022,8 +1022,9 @@ impl IcebergTable {
 
 /// The served Iceberg databases: those configured, and the internal
 /// databases made while the process runs ([`crate::internal_databases`]).
-/// A database stays served until the process ends, so a lookup hands out a
-/// reference that outlives the lock.
+/// A source lives until the process ends, so a lookup hands out a reference
+/// that outlives the lock; only a dropped internal database stops being
+/// served ([`Sources::remove`]), and its source stays allocated.
 #[derive(Clone, Default)]
 pub struct Sources(Arc<std::sync::RwLock<BTreeMap<String, &'static Arc<IcebergSource>>>>);
 
@@ -1053,6 +1054,15 @@ impl Sources {
         }
         served.insert(name, Box::leak(Box::new(source)));
         true
+    }
+
+    /// Stops serving `name` (a dropped internal database): a new statement
+    /// no longer finds it, and a database made later under the name is
+    /// served from a source of its own. A statement that holds the source
+    /// already keeps it. `false` when `name` was not served.
+    pub fn remove(&self, name: &str) -> bool {
+        let mut served = self.0.write().unwrap_or_else(|e| e.into_inner());
+        served.remove(name).is_some()
     }
 
     pub fn get(&self, name: &str) -> Option<&'static Arc<IcebergSource>> {
@@ -2958,6 +2968,40 @@ impl TableDdl for IcebergDdl {
         }
         restore_after_schema_drop(writer, &dropped, &gone).await;
         Err(unavailable("drop the schema"))
+    }
+
+    async fn database_contents(&self, database: &str) -> LakeSpaceResult<Vec<String>> {
+        let writer = self.database_writer(database)?;
+        // Every live record but the schemas', of every kind.
+        let mut held: std::collections::BTreeSet<String> = writer
+            .objects
+            .list(database, None)
+            .await?
+            .into_iter()
+            .filter(|o| o.kind != Kind::Schema)
+            .map(|o| o.name.to_string())
+            .collect();
+        // And the tables the catalog holds without a record.
+        let namespaces = writer
+            .catalog
+            .list_namespaces(None)
+            .await
+            .map_err(|_| unavailable("list the database's schemas"))?;
+        for ns in namespaces {
+            let tables = match writer.catalog.list_tables(&ns).await {
+                Ok(t) => t,
+                Err(e) if e.kind() == ErrorKind::NamespaceNotFound => continue,
+                Err(_) => return Err(unavailable("list the schema's tables")),
+            };
+            for ident in tables {
+                held.insert(format!(
+                    "{database}.{}.{}",
+                    ident.namespace().join("."),
+                    ident.name()
+                ));
+            }
+        }
+        Ok(held.into_iter().collect())
     }
 
     async fn objects(&self, database: &str) -> LakeSpaceResult<Vec<ObjectInfo>> {

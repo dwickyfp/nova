@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 
 from app.common.sql_guard import (
@@ -14,6 +15,7 @@ from app.modules.access_control.security_context import SecurityContext
 from app.modules.query.native import answer_procedure, retired_syntax
 from app.modules.query.repository import QueryResult, _text_rows
 from app.modules.query.service import _observe_sql_execution
+from app.modules.query.worksheet_roles import role_fence
 from app.observability.metrics import SQL_SOURCE
 from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.analysis import AnalysisError, AnalyzedStatement
@@ -246,35 +248,37 @@ async def run_worksheet(
             query = f"EXPLAIN {original}" if explain else original
             try:
                 token = SQL_SOURCE.set("web")
+                fence = await role_fence(identity, stmt) if not explain else nullcontext()
                 try:
-                    if stmt.procedure is not None:
-                        # CALL SYSTEM$...: the app answers it as the caller
-                        # (the gateway refuses it on its own connection).
-                        result = await answer_procedure(
-                            query, stmt, security=identity, session_id=identity.session_id,
-                        )
-                    elif stmt.target and stmt.target.kind == "connection":
-                        # Connection DDL can contain a rejected endpoint or secret.
-                        # Keep its SQL out of telemetry and history even on failure.
-                        result = await session.execute_worksheet(
-                            query,
-                            role=identity.active_role,
-                            affected_rows=stmt.worksheet.affected_rows,
-                            max_rows=max_rows,
-                        )
-                        result.executed_sql = ""
-                    else:
-                        result = await _execute(
-                            session,
-                            query,
-                            identity.principal,
-                            identity.active_role,
-                            database,
-                            schema,
-                            identity.session_id,
-                            max_rows,
-                            stmt.worksheet.affected_rows,
-                        )
+                    async with fence:
+                        if stmt.procedure is not None:
+                            # CALL SYSTEM$...: the app answers it as the caller
+                            # (the gateway refuses it on its own connection).
+                            result = await answer_procedure(
+                                query, stmt, security=identity, session_id=identity.session_id,
+                            )
+                        elif stmt.target and stmt.target.kind == "connection":
+                            # Connection DDL can contain a rejected endpoint or secret.
+                            # Keep its SQL out of telemetry and history even on failure.
+                            result = await session.execute_worksheet(
+                                query,
+                                role=identity.active_role,
+                                affected_rows=stmt.worksheet.affected_rows,
+                                max_rows=max_rows,
+                            )
+                            result.executed_sql = ""
+                        else:
+                            result = await _execute(
+                                session,
+                                query,
+                                identity.principal,
+                                identity.active_role,
+                                database,
+                                schema,
+                                identity.session_id,
+                                max_rows,
+                                stmt.worksheet.affected_rows,
+                            )
                 finally:
                     SQL_SOURCE.reset(token)
             except Exception as error:

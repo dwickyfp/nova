@@ -42,7 +42,17 @@ You can also create a role with a description on the **Data Access** page
 
 ```sql
 CREATE ROLE DOCS_QA_ACL_VIEWER;
+CREATE ROLE IF NOT EXISTS DOCS_QA_ACL_LEAD COMMENT = 'Leads the ACL review';
 ```
+
+- In SQL, the role name is stored in lowercase. It starts with a letter or
+  an underscore, then uses letters, digits, underscores or `$`, at most 128
+  characters. `ALL`, `NONE` and `DEFAULT` cannot name a role.
+- `IF NOT EXISTS` reports that nothing was created when the role exists;
+  without it, a role that exists is an error.
+- `COMMENT` is the only option. `CREATE OR REPLACE ROLE` is not available.
+- Only a security administrator role, such as `ACCOUNTADMIN` or
+  `SECURITYADMIN`, creates or drops roles in SQL.
 
 A new role has no data. Give it data next: see
 [Data access](/docs/access-control/data-access).
@@ -83,7 +93,18 @@ SHOW GRANTS TO ROLE DOCS_QA_ACL_VIEWER;
 
 Each row is one privilege granted to the role, with the object it is on.
 
-List every role with `SHOW ROLES;`.
+List roles with `SHOW ROLES`:
+
+```sql
+SHOW ROLES;
+SHOW ROLES LIKE 'docs_qa%';
+```
+
+Each row has the role's `name`, its `comment`, `built_in` (true for roles
+that come with LakeSpace, such as `ACCOUNTADMIN`) and `inherits`, the roles
+nested in it. A security administrator role sees every role. Anyone else
+sees the roles they have and the roles nested in those, as on the **Roles**
+page.
 
 ## Give a role to people
 
@@ -94,8 +115,9 @@ Give roles from the **Users** page (**Grant role**), or in SQL. See
 GRANT ROLE DOCS_QA_ACL_VIEWER TO USER docs_qa_acl_user;
 ```
 
-The person can switch to the role the next time they sign in or change
-role. To take it away:
+The person can switch to the role at once, also in a session they already
+have open: with `USE ROLE DOCS_QA_ACL_VIEWER;` or from the role menu. To take
+it away:
 
 ```sql
 REVOKE ROLE DOCS_QA_ACL_VIEWER FROM USER docs_qa_acl_user;
@@ -144,7 +166,16 @@ In SQL, the worksheet asks you to confirm before it runs:
 
 ```sql
 DROP ROLE DOCS_QA_ACL_VIEWER;
+DROP ROLE IF EXISTS DOCS_QA_ACL_OLD;
 ```
+
+- `IF EXISTS` reports that nothing was dropped when there is no such role.
+- A role that a user still has is not dropped: the message says it is
+  still granted to a user. Take it away from every user first with
+  `REVOKE ROLE ... FROM USER ...`.
+- A role that owns an object is not dropped. Transfer the object to another
+  role first with `GRANT OWNERSHIP`.
+- `CASCADE` and `RESTRICT` are not available on `DROP ROLE`.
 
 ## The protected ACCOUNTADMIN role
 

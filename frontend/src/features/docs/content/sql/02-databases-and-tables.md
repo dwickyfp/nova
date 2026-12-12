@@ -226,6 +226,10 @@ every table in it:
 DROP SCHEMA lake.sql_demo CASCADE;
 ```
 
+To remove a whole database you created, with every schema in it, use
+`DROP DATABASE`; see
+[Drop a database](/docs/data/iceberg-catalogs#drop-a-database).
+
 ## Limits and errors
 
 | Message | What it means |

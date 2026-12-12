@@ -47,6 +47,13 @@ pub struct FlightSocket {
 }
 impl FlightSocket {
     pub fn new(tcp: TcpStream) -> Self {
+        // gRPC writes a response as several small frames. With Nagle's
+        // algorithm on, a frame waits for the ACK of the one before, which
+        // the client delays (about 40 ms): every Flight call paid that wait.
+        // tonic's own `tcp_nodelay` applies only to listeners it binds, not
+        // to this incoming stream. If the option cannot be set the socket
+        // still works, only slower.
+        let _ = tcp.set_nodelay(true);
         Self {
             tcp,
             connection: Connection(Arc::new(Inner {
@@ -114,5 +121,25 @@ impl AsyncWrite for FlightSocket {
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.tcp).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod nodelay {
+    use super::FlightSocket;
+
+    #[tokio::test]
+    async fn an_accepted_flight_socket_sends_small_frames_at_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = tokio::spawn(tokio::net::TcpStream::connect(address));
+        let (accepted, _) = listener.accept().await.unwrap();
+        assert!(
+            !accepted.nodelay().unwrap(),
+            "the platform default is Nagle on"
+        );
+        let socket = FlightSocket::new(accepted);
+        assert!(socket.tcp.nodelay().unwrap());
+        drop(client.await.unwrap().unwrap());
     }
 }

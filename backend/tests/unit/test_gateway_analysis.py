@@ -403,9 +403,38 @@ def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
     )
 
 
+def test_role_statements_read_from_the_detail() -> None:
+    from app.sql_frontend.engine.analysis import RoleStatement
+
+    def role(detail: dict) -> RoleStatement | None:
+        (statement,) = parse_analysis(_with_detail({"role": detail})).statements
+        return statement.role
+
+    assert role({"action": "create", "role": "qa_viewer", "grantee_kind": None,
+                 "grantee": None, "if_exists": False, "if_not_exists": True}) == RoleStatement(
+        action="create", role="qa_viewer", if_not_exists=True)
+    assert role({"action": "drop", "role": "qa_viewer", "grantee_kind": None,
+                 "grantee": None, "if_exists": True, "if_not_exists": False}) == RoleStatement(
+        action="drop", role="qa_viewer", if_exists=True)
+    assert role({"action": "grant", "role": "analyst", "grantee_kind": "user",
+                 "grantee": "bo", "if_exists": False, "if_not_exists": False}) == RoleStatement(
+        action="grant", role="analyst", grantee_kind="user", grantee="bo")
+    assert role({"action": "revoke", "role": "analyst", "grantee_kind": "role",
+                 "grantee": "lead", "if_exists": False, "if_not_exists": False}) == RoleStatement(
+        action="revoke", role="analyst", grantee_kind="role", grantee="lead")
+    (plain,) = parse_analysis(_with_detail({"user": {
+        "action": "drop", "name": "alice", "properties": {}}})).statements
+    assert plain.role is None
+
+
 @pytest.mark.parametrize(
     "detail",
     [
+        {"role": {"action": "rename", "role": "r", "grantee_kind": None, "grantee": None}},
+        {"role": {"action": "grant", "role": "r", "grantee_kind": None, "grantee": None}},
+        {"role": {"action": "drop", "role": "r", "grantee_kind": "user", "grantee": "u"}},
+        {"role": {"action": "grant", "role": "r", "grantee_kind": "group", "grantee": "g"}},
+        {"role": {"action": "create", "role": 5, "grantee_kind": None, "grantee": None}},
         {"user": {"action": "create"}},
         {"task": {"name": "t", "language": "java", "body": [], "after": [], "properties": {},
                   "or_replace": False, "if_not_exists": False}},

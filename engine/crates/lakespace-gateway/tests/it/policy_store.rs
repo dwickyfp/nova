@@ -783,6 +783,198 @@ async fn the_creator_of_a_database_is_granted_its_use() {
     assert_eq!(store_revision(&db).await, start + 1);
 }
 
+/// `CREATE ROLE`, `DROP ROLE` and `SHOW ROLES` against the store (0139):
+/// an administrator role creates (`exists` the second time, IF NOT EXISTS
+/// is the session's) and drops a role (`missing` the second time); a role
+/// that is not an administrator is refused; `accountadmin` and the built-in
+/// roles are never dropped; a role a user holds is refused with a message
+/// that says so and stays; each change is audited under the signed-in user
+/// and bumps the revision. `SHOW ROLES` lists every role to an
+/// administrator and the reached roles to anyone else.
+///
+/// `DROP DATABASE`'s removal of the grants by name on an internal database:
+/// its creator (CREATE SCHEMA on it) may, a bystander may not, a database
+/// without grants is a no-op for anyone.
+#[tokio::test]
+#[ignore = "needs a prepared PostgreSQL 17 metadata database (module docs)"]
+async fn roles_and_database_grants_are_defined_in_sql() {
+    use lakespace_gateway::policy_store::{PgPrivileges, StoreTarget};
+    use lakespace_sql::plan::policy::{RoleDefined, RoleDefinition};
+
+    let _serial = SERIAL.lock().await;
+    let p = prepared();
+    let db = admin(&p).await;
+    let store = PgPrivileges::new(&p.dsn, &p.epoch).unwrap();
+    let suffix = uuid::Uuid::now_v7().simple().to_string();
+    let (made, held, outsider, maker) = (
+        format!("made_{suffix}"),
+        format!("held_{suffix}"),
+        format!("outsider_{suffix}"),
+        format!("maker_{suffix}"),
+    );
+    let actor = |user: &str, role: &str| Actor {
+        user: user.into(),
+        role: role.into(),
+    };
+    let admin_actor = actor("operator", "securityadmin");
+    seed_roles(&db, &[&held, &outsider, &maker], &[]).await;
+    let holder = format!("holder_{suffix}");
+    db.batch_execute("BEGIN; SET LOCAL session_replication_role = replica")
+        .await
+        .unwrap();
+    db.execute(
+        "INSERT INTO lakespace_meta.lakespace_users (user_name,default_role,created_by,updated_by) \
+         VALUES ($1,$2,'test','test')",
+        &[&holder, &held],
+    )
+    .await
+    .unwrap();
+    db.execute(
+        "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) \
+         VALUES ($1,$2,'test')",
+        &[&holder, &held],
+    )
+    .await
+    .unwrap();
+    db.batch_execute("COMMIT").await.unwrap();
+
+    let create = RoleDefinition::Create {
+        role: made.clone(),
+        comment: Some("Reads sales".into()),
+    };
+    let drop = |role: &str| RoleDefinition::Drop { role: role.into() };
+    let start = store_revision(&db).await;
+    assert_eq!(
+        store.define_role(&create, &admin_actor).await.unwrap(),
+        RoleDefined::Created
+    );
+    assert_eq!(
+        store.define_role(&create, &admin_actor).await.unwrap(),
+        RoleDefined::Exists
+    );
+    assert_eq!(store_revision(&db).await, start + 1);
+    let comment: Option<String> = db
+        .query_one(
+            &format!("SELECT comment FROM lakespace_meta.{ROLES} WHERE role_name = $1"),
+            &[&made],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(comment.as_deref(), Some("Reads sales"));
+
+    // Not an administrator; protected roles; a role a user holds.
+    for definition in [create.clone(), drop(&made)] {
+        let e = store
+            .define_role(&definition, &actor("cy", &outsider))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    }
+    for role in ["accountadmin", "securityadmin"] {
+        let e = store
+            .define_role(&drop(role), &admin_actor)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{role}: {e:?}");
+    }
+    let e = store
+        .define_role(&drop(&held), &admin_actor)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::DependentObjects, "{e:?}");
+    assert!(e.message.contains("still granted to a user"), "{e:?}");
+    let e = store
+        .define_role(&drop("not a role"), &admin_actor)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidProperty, "{e:?}");
+
+    // SHOW ROLES: every role to an administrator, the reached ones otherwise.
+    let (all, _) = store.listed_roles("operator").await.unwrap();
+    for name in [&made, &held, &outsider, &"accountadmin".to_owned()] {
+        assert!(all.iter().any(|r| &r.name == name), "{name}");
+    }
+    assert!(all.iter().any(|r| r.name == "accountadmin" && r.built_in));
+    let (_, holds) = store.listed_roles(&holder).await.unwrap();
+    assert_eq!(holds, std::slice::from_ref(&held));
+
+    let before = store_revision(&db).await;
+    assert_eq!(
+        store.define_role(&drop(&made), &admin_actor).await.unwrap(),
+        RoleDefined::Dropped
+    );
+    assert_eq!(
+        store.define_role(&drop(&made), &admin_actor).await.unwrap(),
+        RoleDefined::Missing
+    );
+    assert_eq!(store_revision(&db).await, before + 1);
+    let audited: Vec<String> = db
+        .query(
+            "SELECT action FROM lakespace_meta.audit_log WHERE object_name = $1 \
+             AND action IN ('CREATE_ROLE','DROP_ROLE') ORDER BY log_id",
+            &[&made],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(audited, ["CREATE_ROLE", "DROP_ROLE"]);
+
+    // The grants by name on a dropped internal database.
+    let database = format!("internal_{suffix}");
+    let empty = format!("empty_{suffix}");
+    store
+        .change(
+            true,
+            false,
+            &["CREATE DATABASE".to_owned()],
+            &StoreTarget::Scope {
+                scope: "account",
+                database: None,
+                schema: None,
+                kind: None,
+            },
+            &maker,
+            &actor("operator", "accountadmin"),
+        )
+        .await
+        .unwrap();
+    store
+        .grant_database_creator(&database, &maker, &actor("cy", &maker))
+        .await
+        .unwrap();
+    assert_eq!(database_grants(&db, &database).await.len(), 2);
+    store
+        .drop_database_grants(&empty, &actor("cy", &outsider))
+        .await
+        .unwrap();
+    let e = store
+        .drop_database_grants(&database, &actor("cy", &outsider))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    assert_eq!(database_grants(&db, &database).await.len(), 2);
+    let before = store_revision(&db).await;
+    store
+        .drop_database_grants(&database, &actor("cy", &maker))
+        .await
+        .unwrap();
+    assert!(database_grants(&db, &database).await.is_empty());
+    assert_eq!(store_revision(&db).await, before + 1);
+    let revoked: i64 = db
+        .query_one(
+            "SELECT count(*) FROM lakespace_meta.audit_log WHERE object_name = $1 \
+             AND action = 'REVOKE_PRIVILEGE' AND user_name = 'cy'",
+            &[&database],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(revoked, 2);
+}
+
 /// The gateway's static policy with the store as the only source of
 /// grants: it grants no table itself, so every read is the store's.
 #[derive(Debug)]

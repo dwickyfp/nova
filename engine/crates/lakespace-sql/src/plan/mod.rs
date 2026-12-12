@@ -1613,6 +1613,13 @@ impl LakeSpaceSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
+            Statement::Show(show) if show.kind == ["ROLES"] => {
+                let batch = self
+                    .show_roles(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) if show.kind == ["QUERIES"] => {
                 let batch = self
                     .show_queries(show)
@@ -1754,6 +1761,18 @@ impl LakeSpaceSession {
                 current_grants,
             }) => {
                 self.grant_ownership(target, role, *current_grants)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Role { .. }) => {
+                self.create_role(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::Role => {
+                self.drop_role(d)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)

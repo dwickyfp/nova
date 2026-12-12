@@ -47,6 +47,35 @@ SHOW DATABASES LIKE 'iceberg_demo';
   **Add catalog** and **LakeSpace (internal)**. See
   [Add a LakeSpace (internal) catalog](/docs/data/connections-and-catalogs#add-a-lakespace-internal-catalog).
 
+## Drop a database
+
+`DROP DATABASE` removes a database made with `CREATE DATABASE`, with its
+catalog. The role that created it can drop it. The worksheet asks you to
+confirm, and it cannot be undone.
+
+```sql no-run
+DROP DATABASE iceberg_demo CASCADE;
+```
+
+- Without `CASCADE` (or with `RESTRICT`), a database that holds a table,
+  view or other object is not dropped, and the message lists what it holds.
+  A database with only empty schemas is dropped.
+- `CASCADE` drops every schema in it and everything in them, as
+  `DROP SCHEMA ... CASCADE` does. Dropped tables cannot be restored with
+  `UNDROP TABLE` after their database is gone.
+- Permissions given on the database go with it. A database created later
+  with the same name starts without them.
+- A database with a row access or masking policy defined in it, or attached
+  to one of its tables, is not dropped. An administrator removes the
+  policies first.
+- `IF EXISTS` reports that nothing was dropped when there is no such
+  database.
+- A database your administrator set up, such as `lake`, is not dropped in
+  SQL. To remove a linked database, see
+  [Connections and catalogs](/docs/data/connections-and-catalogs).
+- If a drop stops part way, for example when storage is unavailable, the
+  message says so. Run the same `DROP DATABASE` again to finish it.
+
 ## Create schemas and partitioned tables
 
 ```sql
@@ -165,9 +194,12 @@ ALTER TABLE iceberg_demo.sales.orders EXPIRE SNAPSHOTS OLDER THAN 30 DAYS DRY RU
 | `role ... does not hold CREATE DATABASE ...` | Ask an administrator for `CREATE DATABASE`, or create a schema in a database you may use. |
 | `database ... already exists` | Pick another name, or add `IF NOT EXISTS`. |
 | `CREATE DATABASE is not served: this deployment has no internal catalog configured` | Your deployment is not set up to create databases. Ask your administrator. |
+| `database ... cannot be dropped: it holds ...` | Drop what it lists first, or add `CASCADE`. |
+| `only the role that created database ... may drop it` | Switch to the role that created it, or ask that role's members. |
+| `database ... is configured by the deployment and is not dropped in SQL` | Ask your administrator. |
+| `database ... is being dropped: run DROP DATABASE ... again to finish` | A drop stopped part way. Run it again. |
 | `LAKESPACE_SNAPSHOT_EXPIRED` | The version you asked for is older than the table's retention, or before its first write. |
 
-- `DROP DATABASE` is not available: drop the database's schemas instead.
 - `CREATE OR REPLACE DATABASE`, and a comment or other properties on
   `CREATE DATABASE`, are not available.
 - Connecting another team's Iceberg REST catalog from **Add catalog** is not

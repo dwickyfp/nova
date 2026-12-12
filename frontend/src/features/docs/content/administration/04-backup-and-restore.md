@@ -109,7 +109,9 @@ to a stage with `COPY INTO @<stage>`. See
 | `LAKESPACE_SNAPSHOT_EXPIRED` | The point is before the table's first version or older than its retention. |
 | `LAKESPACE_TYPE_MISMATCH` with the hint `write TIMESTAMPTZ '... +07:00'` | Write the time of a `TIMESTAMP` point with its time zone. |
 
-- `UNDROP SCHEMA` and `UNDROP DATABASE` are not available yet.
+- `UNDROP SCHEMA` and `UNDROP DATABASE` are not available yet. A database
+  dropped with `DROP DATABASE`, and the tables it held, cannot be brought
+  back.
 - A dynamic table has no earlier versions to read.
 - Your administrator protects the deployment itself, including its storage
   and metadata. Ask them how long those copies are kept.

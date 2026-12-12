@@ -768,6 +768,72 @@ quoted).
   PG17 (grants, refusals, a cycle, the `accountadmin` guards, `DROP CURRENT
   GRANTS` and its refusals, the reversal).
 
+## Roles created in SQL (0139)
+
+A session runs `CREATE ROLE [IF NOT EXISTS] r [COMMENT = '...']` and `DROP
+ROLE [IF EXISTS] r` against this store (`GrantLookup::define_role`), as the
+signed-in user and its active role, and `SHOW ROLES [LIKE ...]` from it
+(`GrantLookup::roles`).
+
+- **The function.** `change_role_definition(create, role, comment)` calls
+  `create_role` (0068) and returns `created` or `exists`, or drops the role
+  through `drop_role` (0068) and returns `dropped` or `missing`. Only the
+  engine's login may call it; it still has no grant on any table, and
+  `create_role`, `set_role_comment` and `drop_role` stay the web's. The
+  engine needs this SECURITY DEFINER wrapper for the same reason as
+  `change_role_grant`: the web's functions are not granted to its login.
+- **Who may.** As for `change_role_grant`: a bound USER actor whose active
+  role is an administrator role (`user_store_administrator`). Roles have no
+  owners.
+- **Names.** The session folds the name to lower case (quoted or not) and
+  refuses a name that is not plain (a letter or `_`, then letters, digits,
+  `_` or `$`, at most 128), more than one part, and `all`, `none` or
+  `default`; the store checks the same (`22023`).
+- **Refusals.** `accountadmin` and every built-in role are never dropped
+  (`42501`; the session and the parser refuse `accountadmin` first). A role
+  a user holds is `2BP01` ("role r cannot be dropped: it is still granted
+  to a user"); a role that owns objects `23503`. Nothing changes.
+- **Lock, revision and audit.** The role-change lock, one revision bump per
+  change, `CREATE_ROLE`/`DROP_ROLE` (and `REVOKE_ROLE` per removed edge) in
+  the same transaction. The gateway reads the store again after a change.
+- **Open web sessions.** The store does not fence them for these
+  statements; the app fences the users a worksheet's role statement reaches
+  (the analysis carries `detail.role`: action, role, grantee kind and
+  grantee). REVOKE ROLE keeps its 0137 fence.
+- **SHOW ROLES.** The gateway reads `policy_store_roles()` and the user's
+  direct roles on its policy reader, then shows every role to an
+  administrator role and otherwise only the roles the user holds and its
+  active role with everything they inherit, the rule of the app's role list
+  (`policy_store_session_roles`, 0122). Columns: `name`, `comment`,
+  `built_in`, `inherits`.
+
+## Grants of a dropped database (0139)
+
+`DROP DATABASE d` of an internal database calls `drop_database_grants(d)`
+before anything is dropped. It removes every grant by name with
+`database_name = d` (database scope, `ALL` and `FUTURE`), each audited, and
+bumps the revision, so a database created later with that name starts
+clean and its creator is granted its use again (0128).
+
+- Who may: an administrator role, or an active role holding `CREATE
+  SCHEMA`, `ALL` or `OWNERSHIP` on `d` (the creator's grant) through the
+  hierarchy. A database without grants returns 0 for anyone, so a drop that
+  stopped half way can be finished.
+- It refuses (`2BP01`) while a row access or masking policy is defined in
+  `d` or attached to one of its tables, under the data-policy lock: only an
+  administrator may remove those.
+- The engine side (`lakespace_engine.internal_databases`, engine migration
+  0039) records the drop as `dropping` after this call and before any
+  schema, table or Polaris catalog goes; a later `DROP DATABASE` finishes a
+  `dropping` database. Iceberg data files stay in the lake folder, as for
+  `DROP SCHEMA` and `DROP TABLE`.
+- Reverse with `rollback/0139_policy_store_sql_roles_and_database_drop.sql`
+  (`--revert 139`). Tests: `test_metadata_policy_sql_roles.py` (PG17),
+  `roles_and_database_grants_are_defined_in_sql` in lakespace-gateway
+  `tests/it/policy_store.rs` (PG17), `create_and_drop_role_reach_the_policy_store`,
+  `show_roles_lists_the_policy_store_roles` (lakespace-sql `tests/it/ddl.rs`)
+  and the `drop_database_*` tests in `tests/it/schemas.rs`.
+
 ## The engine's login (0080)
 
 The gateway reads and changes the store as `lakespace_meta_engine`, its own

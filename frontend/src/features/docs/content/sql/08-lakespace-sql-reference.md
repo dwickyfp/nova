@@ -40,6 +40,7 @@ help. Messages never contain the values from your data.
 | Statement | More |
 | --- | --- |
 | `CREATE DATABASE [IF NOT EXISTS] <name>`, `SHOW DATABASES`, `USE DATABASE <name>` | [Create a database](/docs/data/iceberg-catalogs#create-a-database) |
+| `DROP DATABASE [IF EXISTS] <name> [CASCADE \| RESTRICT]` | [Drop a database](/docs/data/iceberg-catalogs#drop-a-database) |
 | `CREATE SCHEMA`, `DROP SCHEMA [CASCADE]`, `SHOW SCHEMAS`, `USE SCHEMA <database>.<schema>` | [Create schemas and tables](/docs/sql/databases-and-tables#create-a-schema) |
 | `CREATE [OR REPLACE] TABLE <name> (<columns>) [PARTITION BY (...)] [COMMENT = ...] [RETENTION = <n> DAYS]` | [Create a table](/docs/sql/databases-and-tables#create-a-table) |
 | `CREATE TABLE <name> [(<columns>)] AS <query>` | [Create a table from a query](/docs/sql/databases-and-tables#create-a-table-from-a-query) |
@@ -104,7 +105,7 @@ forms, and is the easier way to add a source.
 | Statement | More |
 | --- | --- |
 | `USE ROLE <role>` | Switches your session to another of your roles. Run it on its own. See [Use the SQL worksheet](/docs/sql/sql-workspace#switch-role-from-sql). |
-| `SHOW ROLES`, `CREATE ROLE`, `DROP ROLE`, `GRANT ... TO ROLE`, `REVOKE ... FROM ROLE`, `SHOW GRANTS` | [Roles](/docs/access-control/roles) |
+| `SHOW ROLES [LIKE '<pattern>']`, `CREATE ROLE [IF NOT EXISTS] <role> [COMMENT = '<text>']`, `DROP ROLE [IF EXISTS] <role>`, `GRANT ... TO ROLE`, `REVOKE ... FROM ROLE`, `SHOW GRANTS` | [Roles](/docs/access-control/roles) |
 
 ## Session and query history
 

@@ -122,6 +122,23 @@ class UserStatement:
 
 
 @dataclass(frozen=True)
+class RoleStatement:
+    """``CREATE ROLE``, ``DROP ROLE``, ``GRANT ROLE`` or ``REVOKE ROLE``, which
+    the gateway applies to the policy store; the app reads whose roles change."""
+
+    #: ``create``, ``drop``, ``grant`` or ``revoke``.
+    action: str
+    #: The role as the store names it (``create`` and ``drop``) or as the
+    #: session folds it (``grant`` and ``revoke``: lower case unless quoted).
+    role: str
+    #: ``user`` or ``role`` for ``grant`` and ``revoke``; ``None`` otherwise.
+    grantee_kind: str | None = None
+    grantee: str | None = None
+    if_exists: bool = False
+    if_not_exists: bool = False
+
+
+@dataclass(frozen=True)
 class TaskDefinition:
     """A ``CREATE TASK``: the app scheduler keeps Python bodies and mixed graphs."""
 
@@ -209,6 +226,8 @@ class AnalyzedStatement:
     error: AnalysisError | None
     #: User DDL the app applies itself (W5 R11).
     user: UserStatement | None = None
+    #: A role statement the gateway applies (CREATE/DROP/GRANT/REVOKE ROLE).
+    role: RoleStatement | None = None
     #: A task definition (W5 R11).
     task: TaskDefinition | None = None
     task_alter: TaskAlteration | None = None
@@ -395,6 +414,25 @@ def _detail(value: Any) -> dict[str, Any]:
                                         "user.if_not_exists")),
             or_replace=bool(_require(u.get("or_replace", False), bool, "user.or_replace")),
             rename_to=None if rename is None else _require(rename, str, "user.rename_to"),
+        )}
+    if "role" in d:
+        r = _require(d["role"], Mapping, "detail.role")
+        action = _require(r.get("action"), str, "role.action")
+        kind = r.get("grantee_kind")
+        grantee = r.get("grantee")
+        if action not in {"create", "drop", "grant", "revoke"}:
+            raise AnalysisFormatError("role.action is not valid")
+        if (kind is None) != (action in {"create", "drop"}) or (kind is None) != (grantee is None):
+            raise AnalysisFormatError("role.grantee is not valid")
+        if kind is not None and kind not in {"user", "role"}:
+            raise AnalysisFormatError("role.grantee_kind is not valid")
+        return {"role": RoleStatement(
+            action=action,
+            role=_require(r.get("role"), str, "role.role"),
+            grantee_kind=None if kind is None else _require(kind, str, "role.grantee_kind"),
+            grantee=None if grantee is None else _require(grantee, str, "role.grantee"),
+            if_exists=_require(r.get("if_exists", False), bool, "role.if_exists"),
+            if_not_exists=_require(r.get("if_not_exists", False), bool, "role.if_not_exists"),
         )}
     if "task" in d:
         t = _require(d["task"], Mapping, "detail.task")

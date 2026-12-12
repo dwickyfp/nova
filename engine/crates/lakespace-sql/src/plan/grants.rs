@@ -11,7 +11,8 @@
 //! `GRANT ROLE` and `REVOKE ROLE` change the role hierarchy or a user's
 //! roles in the same store, as the signed-in user and its active role; the
 //! store admits an administrator role only and guards `accountadmin`
-//! (metadata 0136).
+//! (metadata 0136). `CREATE ROLE` and `DROP ROLE` create and drop roles
+//! there the same way (metadata 0139).
 
 use std::sync::Arc;
 
@@ -22,8 +23,45 @@ use sqlparser::ast::Ident;
 use crate::ast::{GrantTarget, Grantee, ObjectKind, Privilege, Scope, folded};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
-use super::policy::{GrantLookup, GrantOn, PrivilegeChange, RoleChange, RoleGrantee, Securable};
+use super::policy::{
+    GrantLookup, GrantOn, PrivilegeChange, RoleChange, RoleDefined, RoleDefinition, RoleGrantee,
+    Securable,
+};
 use super::{LakeSpaceSession, parts};
+
+/// A role name for `CREATE ROLE` and `DROP ROLE`: one plain name (a letter
+/// or underscore, then letters, digits, underscores or dollar signs, at most
+/// 128 characters), folded to lower case as the store keeps it. `ALL`,
+/// `NONE` and `DEFAULT` name no role.
+fn role_name(name: &sqlparser::ast::ObjectName) -> Result<String> {
+    let [role] = parts(name)
+        .try_into()
+        .map_err(|_| LakeSpaceError::new(ErrorCode::SyntaxError, "a role name has one part"))?;
+    let role = role.to_lowercase();
+    let mut chars = role.chars();
+    let plain = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$')
+        && role.len() <= 128;
+    if !plain {
+        return Err(LakeSpaceError::new(
+            ErrorCode::SyntaxError,
+            format!("{role} is not a role name"),
+        )
+        .with_hint(
+            "a role name starts with a letter or underscore and holds letters, digits, \
+             underscores and dollar signs",
+        ));
+    }
+    if matches!(role.as_str(), "all" | "none" | "default") {
+        return Err(LakeSpaceError::new(
+            ErrorCode::SyntaxError,
+            format!("{} cannot name a role", role.to_uppercase()),
+        ));
+    }
+    Ok(role)
+}
 
 fn unsupported(what: String) -> LakeSpaceError {
     LakeSpaceError::new(
@@ -222,6 +260,105 @@ impl LakeSpaceSession {
             .await
     }
 
+    /// `CREATE ROLE [IF NOT EXISTS] r [COMMENT = '...']`, recorded in the
+    /// policy store as the signed-in user and its active role; the store
+    /// admits an administrator role only (metadata 0139). A role of that
+    /// name is `LAKESPACE_OBJECT_EXISTS`, or a notice with `IF NOT EXISTS`.
+    pub(super) async fn create_role(&self, c: &crate::ast::Create) -> Result<()> {
+        let crate::ast::CreateBody::Role { properties } = &c.body else {
+            return Err(LakeSpaceError::new(ErrorCode::Internal, "not a role"));
+        };
+        if c.or_replace {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "CREATE OR REPLACE ROLE is not served",
+            )
+            .with_hint("drop the role first, or use IF NOT EXISTS"));
+        }
+        let role = role_name(&c.name)?;
+        let mut comment = None;
+        for p in properties {
+            match (p.key.as_str(), &p.value) {
+                ("COMMENT", crate::ast::PropertyValue::String(s)) => comment = Some(s.clone()),
+                ("COMMENT", crate::ast::PropertyValue::Null) => comment = None,
+                (key, _) => {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::InvalidProperty,
+                        format!("a role takes COMMENT only, not {key}"),
+                    ));
+                }
+            }
+        }
+        if let Some(text) = &comment
+            && (text.chars().count() > 1024 || text.chars().any(char::is_control))
+        {
+            return Err(LakeSpaceError::new(
+                ErrorCode::InvalidProperty,
+                "a role comment is at most 1024 characters, without control characters",
+            ));
+        }
+        let actor = self.actor()?;
+        let change = RoleDefinition::Create {
+            role: role.clone(),
+            comment,
+        };
+        match self
+            .store_grants("CREATE ROLE")?
+            .define_role(&change, &actor)
+            .await?
+        {
+            RoleDefined::Exists if c.if_not_exists => {
+                self.leave_notice(format!("role {role} already exists; nothing was created"));
+                Ok(())
+            }
+            RoleDefined::Exists => Err(LakeSpaceError::new(
+                ErrorCode::ObjectExists,
+                format!("role {role} already exists"),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// `DROP ROLE [IF EXISTS] r`, recorded in the policy store as the
+    /// signed-in user and its active role; the store admits an administrator
+    /// role only. `ACCOUNTADMIN` is refused before the store is asked, which
+    /// refuses it as well; so is a role a user holds, or one that owns
+    /// objects. The users who reached the role through the hierarchy have
+    /// their open sessions re-read their roles (metadata 0139).
+    pub(super) async fn drop_role(&self, d: &crate::ast::Drop) -> Result<()> {
+        if d.behavior.is_some() {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "DROP ROLE takes no CASCADE or RESTRICT",
+            ));
+        }
+        let role = role_name(&d.name)?;
+        if role == super::queries::ACCOUNTADMIN {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "ACCOUNTADMIN is a protected role",
+            )
+            .with_hint("ACCOUNTADMIN is never dropped"));
+        }
+        let actor = self.actor()?;
+        let change = RoleDefinition::Drop { role: role.clone() };
+        match self
+            .store_grants("DROP ROLE")?
+            .define_role(&change, &actor)
+            .await?
+        {
+            RoleDefined::Missing if d.if_exists => {
+                self.leave_notice(format!("role {role} does not exist; nothing was dropped"));
+                Ok(())
+            }
+            RoleDefined::Missing => Err(LakeSpaceError::new(
+                ErrorCode::ObjectNotFound,
+                format!("role {role} does not exist"),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The policy store's grants; `what` needs them.
     pub(super) fn store_grants(&self, what: &str) -> Result<Arc<dyn GrantLookup>> {
         self.policy
@@ -233,6 +370,65 @@ impl LakeSpaceSession {
                     format!("{what} needs the policy store"),
                 )
             })
+    }
+
+    /// `SHOW ROLES [LIKE '...']`: the roles the policy store shows the
+    /// signed-in user under its active role, with `name`, `comment`,
+    /// `built_in` and `inherits` (the roles it inherits directly, comma
+    /// separated).
+    pub(super) async fn show_roles(&self, show: &crate::ast::Show) -> Result<RecordBatch> {
+        if show.scope.is_some() {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "SHOW ROLES takes no IN clause",
+            ));
+        }
+        let actor = self.actor()?;
+        let mut rows = self.store_grants("SHOW ROLES")?.roles(&actor).await?;
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+        if let Some(pattern) = &show.like {
+            let names = StringArray::from(rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
+            let matched = arrow::compute::kernels::comparison::ilike(
+                &names,
+                &StringArray::new_scalar(pattern.as_str()),
+            )
+            .map_err(|e| super::engine_error(e.into()))?;
+            let mut i = 0;
+            rows.retain(|_| {
+                let keep = arrow::array::Array::is_valid(&matched, i) && matched.value(i);
+                i += 1;
+                keep
+            });
+        }
+        if let Some(limit) = show.limit {
+            rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        }
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("name", DataType::Utf8, false),
+            Field::new("comment", DataType::Utf8, true),
+            Field::new("built_in", DataType::Boolean, false),
+            Field::new("inherits", DataType::Utf8, false),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(StringArray::from(
+                    rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
+                )),
+                Arc::new(StringArray::from(
+                    rows.iter().map(|r| r.comment.clone()).collect::<Vec<_>>(),
+                )),
+                Arc::new(BooleanArray::from(
+                    rows.iter().map(|r| r.built_in).collect::<Vec<_>>(),
+                )),
+                Arc::new(StringArray::from(
+                    rows.iter()
+                        .map(|r| r.inherits.join(", "))
+                        .collect::<Vec<_>>(),
+                )),
+            ],
+        )
+        .map_err(|e| LakeSpaceError::new(ErrorCode::Internal, e.to_string()))
     }
 
     /// `SHOW GRANTS TO ROLE r`: one row per privilege granted to `r`

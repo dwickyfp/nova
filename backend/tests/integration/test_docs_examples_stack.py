@@ -275,7 +275,7 @@ async def test_every_docs_example_runs_on_the_engine(gateway) -> None:
         assert not failures, "\n".join(failures)
         assert not failed, failed
     finally:
-        # A database cannot be dropped (DDL grammar §2); its schemas can.
+        # The section's schemas go; its databases stay for the next run.
         for name in reversed(_schemas(section)):
             await _run(f"DROP SCHEMA IF EXISTS {name} CASCADE", None)
 

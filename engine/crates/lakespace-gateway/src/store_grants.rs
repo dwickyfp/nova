@@ -45,7 +45,7 @@ use lakespace_policy::{Governance, LakeSpacePolicy, Object, ScopedKind, TableNam
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
     Actor, GrantLookup, GrantOn, GrantRow, Inspection, PolicyChange, Privilege, PrivilegeChange,
-    RoleChange, Securable, TablePolicy,
+    RoleChange, RoleDefined, RoleDefinition, RoleRow, Securable, TablePolicy,
 };
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
@@ -464,6 +464,35 @@ pub trait PrivilegeWriter: Send + Sync {
             "GRANT ROLE and REVOKE ROLE need the policy store",
         ))
     }
+
+    /// `CREATE ROLE` or `DROP ROLE` as the signed-in user (0139).
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "CREATE ROLE and DROP ROLE need the policy store",
+        ))
+    }
+
+    /// Removes the grants by name on a dropped internal database (0139).
+    async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        let _ = (database, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "DROP DATABASE needs the policy store",
+        ))
+    }
+
+    /// Every role with its comment, whether it is built in and the roles
+    /// it inherits directly, and the roles `user` holds directly, read now
+    /// (0068 `policy_store_roles`, 0077 `policy_store_user_roles`).
+    async fn listed_roles(&self, user: &str) -> Result<(Vec<RoleRow>, Vec<String>)> {
+        let _ = user;
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "SHOW ROLES needs the policy store",
+        ))
+    }
 }
 
 #[async_trait]
@@ -474,6 +503,18 @@ impl PrivilegeWriter for PgPrivileges {
 
     async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
         PgPrivileges::change_role(self, change, actor).await
+    }
+
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        PgPrivileges::define_role(self, change, actor).await
+    }
+
+    async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        PgPrivileges::drop_database_grants(self, database, actor).await
+    }
+
+    async fn listed_roles(&self, user: &str) -> Result<(Vec<RoleRow>, Vec<String>)> {
+        PgPrivileges::listed_roles(self, user).await
     }
 
     async fn change(
@@ -863,6 +904,69 @@ impl GrantLookup for StoreGrants {
             )
         })?;
         writer.change_role(change, actor).await?;
+        self.reload().await;
+        Ok(())
+    }
+
+    /// Records a role's creation or drop as `actor`, then reads the store
+    /// again, so the next statement sees the role (or its absence) and the
+    /// privileges of the roles that inherited a dropped one.
+    async fn define_role(&self, change: &RoleDefinition, actor: &Actor) -> Result<RoleDefined> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "CREATE ROLE and DROP ROLE need the policy store",
+            )
+        })?;
+        let defined = writer.define_role(change, actor).await?;
+        if matches!(defined, RoleDefined::Created | RoleDefined::Dropped) {
+            self.reload().await;
+        }
+        Ok(defined)
+    }
+
+    /// The roles `actor` may see, read from the store now: every role for an
+    /// administrator role; otherwise the roles the user holds directly and
+    /// its active role, with every role these inherit, as the app's role
+    /// list shows a person who is not an administrator (0122
+    /// `policy_store_session_roles`).
+    async fn roles(&self, actor: &Actor) -> Result<Vec<RoleRow>> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "SHOW ROLES needs the policy store",
+            )
+        })?;
+        let (mut rows, held) = writer.listed_roles(&actor.user).await?;
+        if ADMINISTRATORS.contains(&actor.role.to_lowercase().as_str()) {
+            return Ok(rows);
+        }
+        let mut reached: std::collections::BTreeSet<String> = held.into_iter().collect();
+        reached.insert(actor.role.to_lowercase());
+        let mut queue: Vec<String> = reached.iter().cloned().collect();
+        while let Some(role) = queue.pop() {
+            if let Some(row) = rows.iter().find(|r| r.name == role) {
+                for inherited in &row.inherits {
+                    if reached.insert(inherited.clone()) {
+                        queue.push(inherited.clone());
+                    }
+                }
+            }
+        }
+        rows.retain(|r| reached.contains(&r.name));
+        Ok(rows)
+    }
+
+    /// Removes the grants by name on the dropped internal `database` as
+    /// `actor`, then reads the store again so no session keeps them.
+    async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "DROP DATABASE needs the policy store",
+            )
+        })?;
+        writer.drop_database_grants(database, actor).await?;
         self.reload().await;
         Ok(())
     }
@@ -1755,6 +1859,83 @@ pub(crate) mod tests {
                 ..Default::default()
             })
         }
+    }
+
+    /// The store's roles: `analyst` inherits `reader`, `bo` holds
+    /// `analyst`.
+    struct Roles;
+
+    #[async_trait]
+    impl PrivilegeWriter for Roles {
+        async fn change(
+            &self,
+            _: bool,
+            _: bool,
+            _: &[String],
+            _: &StoreTarget,
+            _: &str,
+            _: &Actor,
+        ) -> Result<()> {
+            unreachable!()
+        }
+
+        async fn read(&self) -> Result<StoredPrivileges> {
+            Ok(StoredPrivileges::default())
+        }
+
+        async fn listed_roles(&self, user: &str) -> Result<(Vec<RoleRow>, Vec<String>)> {
+            let row = |name: &str, built_in: bool, inherits: &[&str]| RoleRow {
+                name: name.into(),
+                comment: (name == "analyst").then(|| "Reads sales".into()),
+                built_in,
+                inherits: inherits.iter().map(|r| (*r).to_owned()).collect(),
+            };
+            let held = if user == "bo" {
+                vec!["analyst".into()]
+            } else {
+                vec![]
+            };
+            Ok((
+                vec![
+                    row("accountadmin", true, &[]),
+                    row("analyst", false, &["reader"]),
+                    row("auditor", false, &[]),
+                    row("reader", false, &[]),
+                ],
+                held,
+            ))
+        }
+    }
+
+    /// `SHOW ROLES`: an administrator role sees every role; anyone else the
+    /// roles they hold and their active role, with what these inherit.
+    #[tokio::test]
+    async fn show_roles_follows_the_app_role_list() {
+        let grants = StoreGrants::new(Arc::new(Catalog), MAX_AGE).with_writer(Arc::new(Roles));
+        let names = |rows: Vec<RoleRow>| rows.into_iter().map(|r| r.name).collect::<Vec<_>>();
+        let as_ = |user: &str, role: &str| Actor {
+            user: user.into(),
+            role: role.into(),
+        };
+        let all = grants.roles(&as_("ana", "SECURITYADMIN")).await.unwrap();
+        assert_eq!(
+            names(all.clone()),
+            ["accountadmin", "analyst", "auditor", "reader"]
+        );
+        assert_eq!(all[1].comment.as_deref(), Some("Reads sales"));
+        assert!(all[0].built_in);
+        assert_eq!(
+            names(grants.roles(&as_("bo", "analyst")).await.unwrap()),
+            ["analyst", "reader"]
+        );
+        assert_eq!(
+            names(grants.roles(&as_("cy", "auditor")).await.unwrap()),
+            ["auditor"]
+        );
+        // Without the store's writer there is nothing to read.
+        let none = StoreGrants::new(Arc::new(Catalog), MAX_AGE);
+        let e = none.roles(&as_("ana", "securityadmin")).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     }
 
     /// A change on one object is recorded by its live object ID, a grant by

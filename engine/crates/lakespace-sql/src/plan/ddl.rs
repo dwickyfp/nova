@@ -282,6 +282,16 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("DROP SCHEMA"))
     }
 
+    /// The full names of every live object in `database` other than its
+    /// schemas: tables (also those the catalog holds without a record),
+    /// views, streams, tasks, dynamic tables, stages, pipes and functions.
+    /// `DROP DATABASE ... RESTRICT` drops only a database where this is
+    /// empty.
+    async fn database_contents(&self, database: &str) -> Result<Vec<String>> {
+        let _ = database;
+        Err(unsupported("DROP DATABASE"))
+    }
+
     /// The recorded tables of `database`. A table without a record is
     /// absent; its owner, creation time and comment read as `NULL`.
     async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {

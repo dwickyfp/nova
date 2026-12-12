@@ -447,6 +447,41 @@ findings. In particular:
   engine work); dropping or locking a user does not end their open web
   sessions; a statement or delegated scheduled run already in flight
   finishes; no live browser or multi-replica acceptance was run.
+- SQL role definition and internal database drop (12 December 2026,
+  metadata 0139, engine 0039,
+  [POLICY_STORE.md](../native-engine/POLICY_STORE.md#roles-created-in-sql-0139)):
+  implemented in the gateway, not yet run against PG17 or the catalog
+  stack. `CREATE ROLE`, `DROP ROLE` and `SHOW ROLES` run on the policy
+  store as the signed-in user (administrator roles only for changes; the
+  app's visibility rule for `SHOW ROLES`); `DROP DATABASE [CASCADE |
+  RESTRICT]` drops an internal database (its creator's role), removing its
+  grants by name first, then marking it `dropping`, its schemas, its
+  Polaris catalog and its record. The analysis reports role statements in
+  `detail.role` so the app can fence web sessions. Tested locally: lakespace-sql
+  (lib 60, it 415 passed), lakespace-gateway (lib 112, it 55 passed, 74
+  ignored), clippy and fmt clean, backend `test_gateway_analysis.py` 44
+  passed. Open: the PG17 suites (`test_metadata_policy_sql_roles.py`, the
+  gateway's ignored policy-store test) and the catalog-stack drop test run in
+  CI only; live worksheet and docs evidence.
+- Worksheet role statements reach open sessions (12 December 2026, found by
+  the prod-local QA round `scripts/qa/prod_local_qa.py` at 2373f980b):
+  after `GRANT ROLE r TO USER u` in SQL, `USE ROLE r` was refused ("Role is
+  not granted to this user") in u's open sessions indefinitely, because the
+  gateway's grant never refreshed the web session's role list. The worksheet
+  now fences the affected users before a statement the gateway reports in
+  `detail.role` and publishes after it (`query/worksheet_roles.py`, the
+  Access Control `role_change`). Dropping a role a user holds through Access
+  Control now names the holders instead of a raw constraint error. Unit
+  tests pass; live proof is the next QA round.
+- Flight sockets without TCP_NODELAY (12 December 2026, measured on
+  prod-local at 2373f980b): every worksheet statement cost about 230 ms, also
+  `SELECT 1`, while the gateway spent 0–4 ms per call; the gateway's audit
+  timeline showed a stall of about 45 ms between consecutive Flight calls
+  of one request (Nagle's algorithm against the client's delayed ACK). The
+  gateway accepts sockets through its own incoming stream, where tonic's
+  `tcp_nodelay` does not apply; `FlightSocket::new` now sets it. The effect is
+  measured in the next QA round; until then it is a fix for a measured stall,
+  not a measured speedup.
 - SQL role revoke fence (12 December 2026, metadata 0137,
   [POLICY_STORE.md](../native-engine/POLICY_STORE.md#roles-granted-in-sql-0136)):
   implemented and active. `REVOKE ROLE ... FROM USER` and `... FROM ROLE`

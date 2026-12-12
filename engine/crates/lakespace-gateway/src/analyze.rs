@@ -40,7 +40,8 @@ use std::collections::BTreeMap;
 
 use lakespace_sql::analyze::{StatementAnalysis, analyze_parsed};
 use lakespace_sql::ast::{
-    AlterAction, Connective, CreateBody, ObjectKind, Property, PropertyValue, Statement, TaskBody,
+    AlterAction, Connective, CreateBody, Grant, Grantee, ObjectKind, Property, PropertyValue,
+    Revoke, Statement, TaskBody,
 };
 use lakespace_sql::error::{ErrorCode, LakeSpaceError};
 use lakespace_sql::features::Phase;
@@ -651,6 +652,30 @@ async fn statement_json(
 /// graph is mixed. Nothing here is bound.
 pub fn detail_json(stmt: &Statement) -> Option<Value> {
     match stmt {
+        // Role statements the gateway applies to the policy store, so the
+        // app can tell whose roles change: the role as the store names it
+        // and, for a grant or revoke, the grantee.
+        Statement::Create(c) if matches!(c.body, CreateBody::Role { .. }) => Some(role_json(
+            "create",
+            &defined_role(&c.name),
+            None,
+            json!({"if_not_exists": c.if_not_exists}),
+        )),
+        Statement::Drop(d) if d.kind == ObjectKind::Role => Some(role_json(
+            "drop",
+            &defined_role(&d.name),
+            None,
+            json!({"if_exists": d.if_exists}),
+        )),
+        Statement::Grant(Grant::Role { role, to }) => {
+            Some(role_json("grant", &folded_role(role), Some(to), json!({})))
+        }
+        Statement::Revoke(Revoke::Role { role, from }) => Some(role_json(
+            "revoke",
+            &folded_role(role),
+            Some(from),
+            json!({}),
+        )),
         Statement::Create(c) => match &c.body {
             CreateBody::User { properties } => Some(json!({"user": {
                 "action": "create",
@@ -762,6 +787,47 @@ pub fn detail_json(stmt: &Statement) -> Option<Value> {
             }).collect::<Vec<_>>(),
         }})),
         _ => None,
+    }
+}
+
+/// `{"role": {"action", "role", "grantee_kind", "grantee", "if_exists",
+/// "if_not_exists"}}`: `grantee_kind` is `user` or `role` for a grant or
+/// revoke and null otherwise.
+fn role_json(action: &str, role: &str, grantee: Option<&Grantee>, flags: Value) -> Value {
+    let (kind, name) = match grantee {
+        Some(Grantee::User(u)) => (Some("user"), Some(folded_role(u))),
+        Some(Grantee::Role(r)) => (Some("role"), Some(folded_role(r))),
+        None => (None, None),
+    };
+    json!({"role": {
+        "action": action,
+        "role": role,
+        "grantee_kind": kind,
+        "grantee": name,
+        "if_exists": flags.get("if_exists").cloned().unwrap_or(Value::Bool(false)),
+        "if_not_exists": flags.get("if_not_exists").cloned().unwrap_or(Value::Bool(false)),
+    }})
+}
+
+/// A name in `GRANT ROLE` and `REVOKE ROLE` as the session folds it: lower
+/// case unless quoted.
+fn folded_role(id: &datafusion::sql::sqlparser::ast::Ident) -> String {
+    if id.quote_style.is_some() {
+        id.value.clone()
+    } else {
+        id.value.to_lowercase()
+    }
+}
+
+/// The role `CREATE ROLE` and `DROP ROLE` name, as the store keeps it: lower
+/// case, quoted or not. A name of more parts is refused when it runs.
+fn defined_role(name: &datafusion::sql::sqlparser::ast::ObjectName) -> String {
+    match name.0.as_slice() {
+        [part] => part
+            .as_ident()
+            .map_or_else(|| part.to_string(), |i| i.value.clone())
+            .to_lowercase(),
+        _ => name.to_string().to_lowercase(),
     }
 }
 
@@ -956,6 +1022,33 @@ mod detail_tests {
         let dropped = detail("DROP USER IF EXISTS alice");
         assert_eq!(dropped["user"]["action"], "drop");
         assert_eq!(dropped["user"]["if_exists"], true);
+    }
+
+    #[test]
+    fn role_statements_carry_the_role_and_grantee() {
+        let created = detail("CREATE ROLE IF NOT EXISTS QA_Viewer COMMENT = 'x'");
+        assert_eq!(
+            created,
+            json!({"role": {"action": "create", "role": "qa_viewer", "grantee_kind": null,
+                "grantee": null, "if_exists": false, "if_not_exists": true}})
+        );
+        let dropped = detail("DROP ROLE IF EXISTS \"QA_Viewer\"");
+        assert_eq!(dropped["role"]["action"], "drop");
+        assert_eq!(dropped["role"]["role"], "qa_viewer");
+        assert_eq!(dropped["role"]["if_exists"], true);
+        let granted = detail("GRANT ROLE Analyst TO USER Bo");
+        assert_eq!(
+            granted,
+            json!({"role": {"action": "grant", "role": "analyst", "grantee_kind": "user",
+                "grantee": "bo", "if_exists": false, "if_not_exists": false}})
+        );
+        let revoked = detail("REVOKE ROLE analyst FROM ROLE lead");
+        assert_eq!(revoked["role"]["action"], "revoke");
+        assert_eq!(revoked["role"]["grantee_kind"], "role");
+        assert_eq!(revoked["role"]["grantee"], "lead");
+        // Privilege grants are not role changes.
+        assert!(detail("GRANT SELECT ON TABLE t TO ROLE analyst").is_null());
+        assert!(detail("REVOKE SELECT ON TABLE t FROM ROLE analyst").is_null());
     }
 
     #[test]

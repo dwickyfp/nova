@@ -5,8 +5,8 @@
 //!
 //! `CREATE DATABASE d` makes an internal database ([`super::internal`]);
 //! `CREATE DATABASE d FROM CONNECTION c` links one ([`super::linked`]).
-//! `DROP DATABASE` drops only a linked database: a configured or internal
-//! database stays.
+//! `DROP DATABASE` drops a linked database, or an internal one
+//! ([`super::internal`]); a database the deployment configures stays.
 
 use crate::ast::{Create, CreateBody, Drop, DropBehavior, ObjectKind};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
@@ -15,14 +15,6 @@ use super::{LakeSpaceSession, ddl, parts, policy};
 
 /// The schema every database holds.
 pub const PUBLIC: &str = "public";
-
-fn not_a_database_statement(what: &str) -> LakeSpaceError {
-    LakeSpaceError::new(
-        ErrorCode::FeatureUnsupported,
-        format!("{what} is not served: a database is a catalog the deployment configures"),
-    )
-    .with_hint("ask an administrator to add the catalog to the gateway configuration")
-}
 
 impl LakeSpaceSession {
     /// `database.schema` from a schema name as written: one part names a
@@ -127,16 +119,39 @@ impl LakeSpaceSession {
                 }
                 return catalog.drop_link(database, &link.connection.id, role).await;
             }
-            if let ([database], Some(internal)) = (name.as_slice(), &self.internal_databases)
+            let [database] = name.as_slice() else {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::SyntaxError,
+                    "a database has a one-part name",
+                ));
+            };
+            self.attach_internal_databases();
+            if let Some(internal) = &self.internal_databases
                 && internal.is_internal(database)
             {
+                let cascade = d.behavior == Some(DropBehavior::Cascade);
+                return self.drop_internal(database, cascade).await;
+            }
+            if self.ctx.catalog(database).is_some() {
                 return Err(LakeSpaceError::new(
                     ErrorCode::FeatureUnsupported,
-                    format!("DROP DATABASE {database} is not served yet"),
+                    format!("database {database} is configured by the deployment and is not dropped in SQL"),
                 )
-                .with_hint("drop its schemas instead"));
+                .with_hint(
+                    "DROP DATABASE drops a database made with CREATE DATABASE or linked with \
+                     CREATE DATABASE ... FROM CONNECTION",
+                ));
             }
-            return Err(not_a_database_statement("DROP DATABASE"));
+            if d.if_exists {
+                self.leave_notice(format!(
+                    "database {database} does not exist; nothing was dropped"
+                ));
+                return Ok(());
+            }
+            return Err(LakeSpaceError::new(
+                ErrorCode::ObjectNotFound,
+                format!("database {database} does not exist"),
+            ));
         }
         let (database, schema) = self.schema_name(&d.name)?;
         let named = datafusion::common::TableReference::full(database.clone(), schema.clone(), "");

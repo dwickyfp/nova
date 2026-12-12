@@ -52,6 +52,9 @@ pub const REPLACE_DATA_POLICY_SCHEMA_VERSION: i64 = 120;
 /// `GRANT ROLE` and `REVOKE ROLE` (`change_role_grant`) and `GRANT OWNERSHIP
 /// ... DROP CURRENT GRANTS` (`transfer_ownership_dropping_grants`), 0136.
 pub const SQL_ROLE_GRANTS_SCHEMA_VERSION: i64 = 136;
+/// `CREATE ROLE` and `DROP ROLE` (`change_role_definition`) and the grants
+/// `DROP DATABASE` removes (`drop_database_grants`), 0139.
+pub const SQL_ROLES_SCHEMA_VERSION: i64 = 139;
 
 /// The shared lock application transactions hold (`METADATA_DEPLOYMENT_LOCK`).
 const DEPLOYMENT_LOCK: i64 = 0x4E4F_5641_4D45_5441;
@@ -1076,6 +1079,198 @@ impl PgPrivileges {
                 })
             })
             .await
+    }
+
+    /// `CREATE ROLE` or `DROP ROLE` as `actor`, in one transaction (0139).
+    /// The store checks who may (an administrator role), never drops a
+    /// built-in role, a role a user holds or one that owns objects, bumps
+    /// the store revision and audits the change. Open web sessions are the
+    /// app's to fence.
+    pub async fn define_role(
+        &self,
+        change: &lakespace_sql::plan::policy::RoleDefinition,
+        actor: &Actor,
+    ) -> Result<lakespace_sql::plan::policy::RoleDefined> {
+        use lakespace_sql::plan::policy::{RoleDefined, RoleDefinition};
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        let (create, role, comment) = match change {
+            RoleDefinition::Create { role, comment } => (true, role.clone(), comment.clone()),
+            RoleDefinition::Drop { role } => (false, role.clone(), None),
+        };
+        self.store
+            .acting(true, &acting, SQL_ROLES_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    let row = tx
+                        .query_one(
+                            "SELECT lakespace_meta.change_role_definition($1, $2, $3)",
+                            &[&create, &role, &comment],
+                        )
+                        .await
+                        .map_err(|e| role_definition_refused(e, &role))?;
+                    let outcome: String = row.try_get(0).map_err(pg)?;
+                    match outcome.as_str() {
+                        "created" => Ok(RoleDefined::Created),
+                        "exists" => Ok(RoleDefined::Exists),
+                        "dropped" => Ok(RoleDefined::Dropped),
+                        "missing" => Ok(RoleDefined::Missing),
+                        _ => Err(LakeSpaceError::new(
+                            ErrorCode::Internal,
+                            "the policy store answered a role change it does not define",
+                        )),
+                    }
+                })
+            })
+            .await
+    }
+
+    /// Removes the grants by name on the internal `database` as `actor`, in
+    /// one transaction (0139): an administrator role or a holder of `CREATE
+    /// SCHEMA` on it may; a database with a row access or masking policy
+    /// defined in it or attached to one of its tables is refused. Each
+    /// removal is audited and the store revision bumped.
+    pub async fn drop_database_grants(&self, database: &str, actor: &Actor) -> Result<()> {
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        let database = database.to_owned();
+        self.store
+            .acting(true, &acting, SQL_ROLES_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    tx.execute(
+                        "SELECT lakespace_meta.drop_database_grants($1)",
+                        &[&database],
+                    )
+                    .await
+                    .map_err(database_grants_refused)?;
+                    Ok(())
+                })
+            })
+            .await
+    }
+}
+
+impl PgPrivileges {
+    /// Every role (comment, built in, inherited roles) and the roles `user`
+    /// holds directly, read in one transaction on the policy reader, as the
+    /// snapshot is (`read`).
+    pub async fn listed_roles(
+        &self,
+        user: &str,
+    ) -> Result<(Vec<lakespace_sql::plan::policy::RoleRow>, Vec<String>)> {
+        let user = user.to_owned();
+        self.store
+            .transaction(false, move |tx| {
+                Box::pin(async move {
+                    let mismatch = || {
+                        LakeSpaceError::new(
+                            ErrorCode::Internal,
+                            "the policy store's roles do not have the expected shape",
+                        )
+                    };
+                    let roles = tx
+                        .query(
+                            "SELECT role_name, comment, built_in, inherits \
+                             FROM lakespace_meta.policy_store_roles() ORDER BY role_name",
+                            &[],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    let held = tx
+                        .query(
+                            "SELECT role_name FROM lakespace_meta.policy_store_user_roles() \
+                             WHERE user_name = $1",
+                            &[&user],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    let mut rows = Vec::with_capacity(roles.len());
+                    for r in &roles {
+                        let mut inherits: Vec<String> = r
+                            .try_get::<_, Option<Vec<String>>>(3)
+                            .map_err(|_| mismatch())?
+                            .unwrap_or_default();
+                        inherits.sort();
+                        rows.push(lakespace_sql::plan::policy::RoleRow {
+                            name: r.try_get(0).map_err(|_| mismatch())?,
+                            comment: r.try_get(1).map_err(|_| mismatch())?,
+                            built_in: r.try_get(2).map_err(|_| mismatch())?,
+                            inherits,
+                        });
+                    }
+                    let held = held
+                        .iter()
+                        .map(|r| r.try_get(0).map_err(|_| mismatch()))
+                        .collect::<Result<Vec<String>>>()?;
+                    Ok((rows, held))
+                })
+            })
+            .await
+    }
+}
+
+/// A refused `CREATE ROLE` or `DROP ROLE`, as the user reads it: the
+/// SQLSTATE decides, never the store's message.
+fn role_definition_refused(e: tokio_postgres::Error, role: &str) -> LakeSpaceError {
+    match e.code() {
+        Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE => LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            "the active role cannot create or drop roles, or the role is protected",
+        )
+        .with_hint(
+            "use an administrator role, such as SECURITYADMIN; ACCOUNTADMIN and the \
+             built-in roles are never dropped",
+        ),
+        Some(c) if *c == SqlState::DEPENDENT_OBJECTS_STILL_EXIST => LakeSpaceError::new(
+            ErrorCode::DependentObjects,
+            format!("role {role} cannot be dropped: it is still granted to a user"),
+        )
+        .with_hint(format!(
+            "revoke it from every user who holds it first: REVOKE ROLE {role} FROM USER <user>"
+        )),
+        Some(c) if *c == SqlState::FOREIGN_KEY_VIOLATION => LakeSpaceError::new(
+            ErrorCode::DependentObjects,
+            format!("role {role} cannot be dropped: it still owns objects"),
+        )
+        .with_hint("transfer their ownership to another role first, with GRANT OWNERSHIP"),
+        Some(c)
+            if *c == SqlState::INVALID_PARAMETER_VALUE
+                || *c == SqlState::CHECK_VIOLATION
+                || *c == SqlState::STRING_DATA_RIGHT_TRUNCATION =>
+        {
+            LakeSpaceError::new(
+                ErrorCode::InvalidProperty,
+                "the policy store does not take this role name or comment",
+            )
+        }
+        Some(c) if *c == SqlState::T_R_SERIALIZATION_FAILURE => LakeSpaceError::new(
+            ErrorCode::CatalogConflict,
+            "the role changed while it was dropped",
+        )
+        .with_hint("run the statement again"),
+        _ => pg(e),
+    }
+}
+
+/// A refused removal of a database's grants, as the user reads it.
+fn database_grants_refused(e: tokio_postgres::Error) -> LakeSpaceError {
+    match e.code() {
+        Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE => LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            "the active role cannot remove the grants on this database",
+        )
+        .with_hint("use the role that created the database, or an administrator role"),
+        Some(c) if *c == SqlState::DEPENDENT_OBJECTS_STILL_EXIST => LakeSpaceError::new(
+            ErrorCode::DependentObjects,
+            "row access or masking policies are defined in the database or attached to its tables",
+        )
+        .with_hint("an administrator detaches and drops those policies first"),
+        _ => pg(e),
     }
 }
 

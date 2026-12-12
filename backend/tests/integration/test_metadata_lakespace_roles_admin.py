@@ -113,8 +113,8 @@ async def test_members_are_users_and_the_hierarchy(admin, store) -> None:  # noq
         await admin.remove_member(ADMIN, "senior", member_type="role", member="analyst")
     members = await admin.members(ADMIN, "analyst")
     assert (members["users"], members["parent_roles"]) == ([], [])
-    # A role a user still holds is not dropped.
-    with pytest.raises(MetadataIntegrityViolation):
+    # A role a user still holds is not dropped, and the refusal says who holds it.
+    with pytest.raises(RoleAdminError, match=r"still granted to 1 user \(.+\)\. Revoke it"):
         await admin.drop_role(ADMIN, "reader")
 
 

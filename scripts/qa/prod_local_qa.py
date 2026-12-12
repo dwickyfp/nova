@@ -207,9 +207,12 @@ class Round:
             got = self.q("SELECT region, amount, rn FROM (SELECT region, amount, ROW_NUMBER() OVER "
                          "(PARTITION BY region ORDER BY amount DESC, id) AS rn FROM orders) t "
                          "WHERE rn <= 2 ORDER BY region, rn")
-            assert len(got) == 8 and all(int(r[2]) in (1, 2) for r in got), got
-            top = max(Decimal(i * 37 % 10000) / 100 for i in range(min(self.rows, 10000)))
-            assert dec(got[0][1]) >= dec(top), (got[0], top)
+            want = []
+            for k, region in sorted(enumerate(REGIONS), key=lambda kr: kr[1]):
+                ids = sorted(range(k, self.rows, 4), key=lambda i: (-(i * 37 % 10000), i))[:2]
+                want += [[region, dec(Decimal(i * 37 % 10000) / 100), n + 1]
+                         for n, i in enumerate(ids)]
+            assert [[r[0], dec(r[1]), int(r[2])] for r in got] == want, (got, want)
         self.check("window ROW_NUMBER per region", window)
 
         def cte_union():

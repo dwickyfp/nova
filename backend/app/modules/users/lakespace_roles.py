@@ -244,6 +244,15 @@ class LakeSpaceRoleAdmin:
             current = {r.name: r for r in (await policy.roles()).roles}.get(name)
             if current is None:
                 raise RoleAdminError(f"Role '{name}' does not exist")
+            # Say so before the store's own refusal, which names only a constraint.
+            holders = await LakeSpaceUserRepository(connection, actor).role_holders(name)
+            if holders:
+                shown = ", ".join(sorted(holders)[:5]) + (", ..." if len(holders) > 5 else "")
+                raise RoleAdminError(
+                    f"Role '{name}' is still granted to {len(holders)} "
+                    f"user{'s' if len(holders) != 1 else ''} ({shown}). "
+                    "Revoke it from them first."
+                )
             await roles_changed.affect(await users_reaching(connection, actor, name))
             await policy.drop_role(name, expected_revision=current.revision)
 
