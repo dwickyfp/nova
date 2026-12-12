@@ -56,27 +56,30 @@ const focusRing =
 
 /** SPEC "Nav item": 26 high, padding 0 8, gap 8, radius 7, 14 px icon. */
 const navItemClass = cn(
-  "flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 text-start type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground",
+  "relative flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 text-start type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground",
   "[&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
-  "data-[active=true]:bg-surface data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:shadow-(--sidebar-active-shadow) data-[active=true]:[&>svg]:text-lake",
+  // The current view: a lake bar at the left edge on a quiet fill, as the main sidebar.
+  "data-[active=true]:bg-emphasis data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:[&>svg]:text-lake",
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:left-0 data-[active=true]:before:h-3.5",
   focusRing,
 );
 
 /**
  * A 32 x 28 rail button (RULES §9, collapsed sidebar). On Medium (under
- * 1024 px) the rail is 76 wide: 72 x 56 items with a 52 x 30 pill over a
- * caption label (mkit `tablet`).
+ * 1024 px) the rail is 76 wide: 72 x 56 items with a 32 px icon square over a
+ * caption label (mkit `tablet`). The current item has a lake bar at the left.
  */
 const railItemClass = cn(
-  "group/rail flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&_svg]:size-[15px]",
-  "data-[active=true]:bg-surface data-[active=true]:text-lake data-[active=true]:shadow-(--sidebar-active-shadow)",
+  "group/rail relative flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&_svg]:size-[15px]",
+  "data-[active=true]:bg-emphasis data-[active=true]:text-lake",
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:-left-1.5 data-[active=true]:before:h-4 max-lg:data-[active=true]:before:left-[calc(50%-23px)] max-lg:data-[active=true]:before:top-[19px] max-lg:data-[active=true]:before:h-5",
   "max-lg:h-14 max-lg:w-[72px] max-lg:flex-col max-lg:gap-1 max-lg:hover:bg-transparent max-lg:[&_svg]:size-5",
-  "max-lg:data-[active=true]:bg-transparent max-lg:data-[active=true]:shadow-none",
+  "max-lg:data-[active=true]:bg-transparent",
   focusRing,
 );
 const railPillClass = cn(
-  "contents max-lg:flex max-lg:h-[30px] max-lg:w-[52px] max-lg:items-center max-lg:justify-center max-lg:rounded-[15px] max-lg:border max-lg:border-transparent max-lg:transition-colors",
-  "max-lg:group-hover/rail:bg-emphasis max-lg:group-data-[active=true]/rail:border-border max-lg:group-data-[active=true]/rail:bg-surface",
+  "contents max-lg:flex max-lg:size-8 max-lg:items-center max-lg:justify-center max-lg:rounded-(--radius-control) max-lg:transition-colors",
+  "max-lg:group-hover/rail:bg-emphasis max-lg:group-data-[active=true]/rail:bg-emphasis",
 );
 const railLabelClass =
   "hidden type-caption text-muted-foreground max-lg:block group-data-[active=true]/rail:type-caption-medium group-data-[active=true]/rail:text-foreground";

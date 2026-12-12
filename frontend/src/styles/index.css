@@ -20,10 +20,25 @@
 
 .sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[data-active="true"],
 .sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[aria-current] {
-  background: var(--sidebar-active);
-  box-shadow: var(--sidebar-active-shadow);
+  /* A lake bar at the left edge on a quiet fill, no raised white pill. */
+  position: relative;
+  background: var(--sidebar-accent);
   color: var(--foreground);
   font-weight: 500;
+}
+
+.sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[data-active="true"]::before,
+.sidebar-navigation-material .sidebar-navigation-item:not([data-sidebar-brand])[aria-current]::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 3px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent-lake);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
 .sidebar-navigation-material .sidebar-navigation-item[data-active="true"] svg,

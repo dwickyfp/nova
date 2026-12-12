@@ -34,9 +34,11 @@ const focusRing =
 
 /** SPEC "Nav item": 26 high, padding 0 8, gap 8, radius 7, 14 px icon. */
 const navItemClass = cn(
-  'flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground',
+  'relative flex h-[26px] w-full min-w-0 items-center gap-2 rounded-(--radius-nav) px-2 type-body text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground',
   '[&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
-  'data-[active=true]:bg-surface data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:shadow-(--sidebar-active-shadow) data-[active=true]:[&>svg]:text-lake',
+  // The current page: a lake bar at the left edge on a quiet fill, no raised white pill (owner, 12 Dec).
+  'data-[active=true]:bg-emphasis data-[active=true]:type-body-medium data-[active=true]:text-foreground data-[active=true]:[&>svg]:text-lake',
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:left-0 data-[active=true]:before:h-3.5",
   focusRing
 )
 
@@ -170,22 +172,24 @@ function ExpandedSidebar({ activeUrl, activeSection }: { activeUrl: string | nul
  * A touch pointer gets the 44 px target of RULES §5b.
  */
 const railItemClass = cn(
-  'flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]',
+  'relative flex h-7 w-8 shrink-0 items-center justify-center rounded-(--radius-nav) text-ink-secondary transition-colors hover:bg-emphasis hover:text-foreground [&>svg]:size-[15px]',
   'pointer-coarse:h-11 pointer-coarse:w-11',
-  'data-[active=true]:bg-surface data-[active=true]:text-lake data-[active=true]:shadow-(--sidebar-active-shadow)',
+  'data-[active=true]:bg-emphasis data-[active=true]:text-lake',
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:-left-1.5 data-[active=true]:before:h-4 pointer-coarse:data-[active=true]:before:-left-0.5",
   focusRing
 )
 
 /**
  * Medium (640 to 1023) rail item (RULES §5b, frames T1 to T4, mkit `tablet`):
- * 72 × 56 in a 76 px rail, a 52 × 30 indicator around a 20 px icon over a
- * caption label. The current item's indicator is white with a border and a
- * lake icon.
+ * 72 × 56 in a 76 px rail, a 32 px square around a 20 px icon over a
+ * caption label. The current item shows a lake bar at the rail's left edge
+ * and a quiet fill behind a lake icon.
  */
 const labelledRailItemClass = cn(
-  'group/rail flex h-14 w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-(--radius-nav) text-muted-foreground transition-colors hover:text-foreground',
-  '[&>span:first-child]:flex [&>span:first-child]:h-[30px] [&>span:first-child]:w-[52px] [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:rounded-[15px] [&>span:first-child]:border [&>span:first-child]:border-transparent [&_svg]:size-5 [&_svg]:text-ink-secondary',
-  'data-[active=true]:text-foreground data-[active=true]:[&>span:first-child]:border-border data-[active=true]:[&>span:first-child]:bg-surface data-[active=true]:[&>span:last-child]:type-caption-medium data-[active=true]:[&_svg]:text-lake',
+  'group/rail relative flex h-14 w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-(--radius-nav) text-muted-foreground transition-colors hover:text-foreground',
+  '[&>span:first-child]:flex [&>span:first-child]:size-8 [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:rounded-(--radius-control) [&_svg]:size-5 [&_svg]:text-ink-secondary',
+  'data-[active=true]:text-foreground data-[active=true]:[&>span:first-child]:bg-emphasis data-[active=true]:[&>span:last-child]:type-caption-medium data-[active=true]:[&_svg]:text-lake',
+  "data-[active=true]:before:pointer-events-none data-[active=true]:before:absolute data-[active=true]:before:top-1/2 data-[active=true]:before:w-[3px] data-[active=true]:before:-translate-y-1/2 data-[active=true]:before:rounded-full data-[active=true]:before:bg-lake data-[active=true]:before:content-[''] data-[active=true]:before:left-[calc(50%-23px)] data-[active=true]:before:top-[19px] data-[active=true]:before:h-5",
   focusRing
 )
 

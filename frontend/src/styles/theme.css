@@ -120,7 +120,7 @@
   --shadow-dialog: 0 16px 48px rgba(24,24,27,0.16);
   /* The frames dim behind a dialog with #18181B at 0x47 (kit.mjs dim()); tokens.json lists a slate tint the frames do not draw. */
   --scrim-sheet: rgba(24,24,27,0.32);
-  --scrim-dialog: rgba(24,24,27,0.28);
+  --scrim-dialog: rgba(15,23,42,0.28);  /* tokens.json scrim/dialog */
 }
 
 /* Role names the components use, pointed at LakeSpace tokens. Declared on

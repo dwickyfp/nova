@@ -219,7 +219,8 @@ schema, creates the same view.
 
 ## Import and export on the Semantic Views page
 
-1. Open **Semantics → Semantic Views** and click **Import Ossie YAML**.
+1. Open **Semantics → Semantic Views**, click **...** in the page header and
+   choose **Import Ossie YAML...**.
 2. Choose the **Database**, such as `retail.public`. The list shows every
    database your role can see, written `<catalog>.<database>`; the view is
    created in it.

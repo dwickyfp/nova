@@ -313,6 +313,10 @@ salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
 | AI Search · Indexes kosong (17) | Satu aksi (pola empty state) | Empty state tanpa aksi, tanpa tabel berheader; New index hanya di header | Tombol New index di header sudah satu-satunya Primary (RULES §4); tabel berheader dengan satu baris keterangan terbaca seperti tabel rusak |
 | Workspaces · header Query history (02h) | Hanya tombol collapse "—" | Tanpa tombol tutup "×"; menyembunyikan panel pindah ke File menu (Hide query history / Show query history) | Frame hanya menggambar "—"; tutup tetap tersedia karena frame 02n/02o menggambar keadaan tertutup |
 | Active queries · lama berjalan di bawah satu detik (51e) | Tidak digambar | "Under 1 s" | Server menghitung detik bulat; "0 ms" atau "0 s" terbaca seolah kueri tidak berjalan |
+| Item aktif di sidebar, rail ikon dan rail berlabel (utama dan LakeStudio) | Pill putih (rail berlabel 52 × 30 radius 15 dengan border; nav item putih dengan bayangan) | Garis lake 3 px di tepi kiri dan isian `bg-emphasis` tanpa bayangan; rail berlabel memakai kotak ikon 32 px radius 8 | Pemilik, 2026-12-12: pill putih terasa aneh; mengikuti contoh garis aksen yang dia berikan |
+| Header Semantic Views (14) | Ask Astro dan New view | Import Ossie YAML pindah ke menu ⋯ di header | Header mengikuti frame; impor tetap tersedia |
+| Toolbar Concepts di Business Ontology (16) | Satu aksi New concept | Tombol sekunder "Propose a metric" membuka dialog semua jenis konsep (metric, measure, unit, grain) | New concept (16a) hanya entitas bisnis; fitur metric tidak dihapus, labelnya dibedakan |
+| Scrim dialog | `scrim/dialog` rgba(15,23,42,0.28) | Sama (sebelumnya tema memakai rgba(24,24,27,0.28)) | Tema disamakan dengan token |
 
 ---
 

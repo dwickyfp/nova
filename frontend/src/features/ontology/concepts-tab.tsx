@@ -126,7 +126,7 @@ export function ConceptsTab() {
           <Button variant='outline' onClick={() => setDrafting(true)}>
             Draft from a Semantic View
           </Button>
-          <Button variant='outline' onClick={() => setProposing(true)}>Propose a concept</Button>
+          <Button variant='outline' onClick={() => setProposing(true)}>Propose a metric</Button>
         </div>
       </div>
 
@@ -167,7 +167,7 @@ export function ConceptsTab() {
             icon={BookText}
             title='No concepts you can see'
             description='Propose the first definition for a domain, or draft them from a published Semantic View.'
-            action={<Button variant='outline' onClick={() => setProposing(true)}>Propose a concept</Button>}
+            action={<Button variant='outline' onClick={() => setProposing(true)}>Propose a metric</Button>}
           />
         )
       ) : (

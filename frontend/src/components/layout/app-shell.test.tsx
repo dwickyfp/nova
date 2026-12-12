@@ -112,7 +112,7 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
     },
   );
 
-  it("marks only the current page as a white pill with a lake icon", async () => {
+  it("marks only the current page with a lake bar at its left edge and a lake icon", async () => {
     const { router } = shell("/agents/tools");
     const screen = await render(<RouterProvider router={router} />);
     const tools = screen.getByRole("link", { name: "Tools", exact: true }).element();
@@ -121,14 +121,22 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
     expect(box(tools).height).toBe(26);
     const agents = screen.getByRole("link", { name: "Agents", exact: true }).element();
     expect(agents.getAttribute("aria-current")).toBeNull();
-    const surfaceColor = getComputedStyle(surface()).backgroundColor;
-    await expect.poll(() => getComputedStyle(tools).backgroundColor).toBe(surfaceColor);
     const lake = getComputedStyle(document.documentElement).getPropertyValue("--accent-lake").trim();
     const probe = document.createElement("span");
     probe.style.color = lake;
     document.body.append(probe);
-    expect(getComputedStyle(tools.querySelector("svg")!).color).toBe(getComputedStyle(probe).color);
+    const lakeColor = getComputedStyle(probe).color;
     probe.remove();
+    expect(getComputedStyle(tools.querySelector("svg")!).color).toBe(lakeColor);
+    // No raised white pill: no shadow, and not the surface white.
+    expect(getComputedStyle(tools).boxShadow).toBe("none");
+    expect(getComputedStyle(tools).backgroundColor).not.toBe(getComputedStyle(surface()).backgroundColor);
+    // A 3 px lake bar at the item's left edge, vertically centred.
+    const bar = getComputedStyle(tools, "::before");
+    expect(bar.width).toBe("3px");
+    expect(bar.backgroundColor).toBe(lakeColor);
+    expect(bar.left).toBe("0px");
+    expect(getComputedStyle(agents, "::before").content).toBe("none");
     // A detail page keeps its section item selected.
     await router.navigate({ to: "/agents/$agentId", params: { agentId: "a1" } });
     await expect.poll(() => agents.getAttribute("aria-current")).toBe("page");

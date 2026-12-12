@@ -69,6 +69,11 @@ concept, such as **is part of Order**. Add **Synonyms** with **Add** and press
 Enter after each one. Click **Propose concept**. The footer names the stewards
 who review it; nothing reaches Studio until the next release.
 
+To propose a metric, a measure or another kind of concept, open **List**, then
+**Concepts**, and click **Propose a metric**. Choose its **Kind**, then enter
+its **Name**, **Definition**, **Unit** and **Grain**, and propose it the same
+way.
+
 ## Find a definition in the list
 
 1. Click **List**, then **Concepts**, and find the business term. Each row

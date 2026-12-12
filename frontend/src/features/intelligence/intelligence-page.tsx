@@ -2,7 +2,7 @@ import { NewsSettings } from "./news-settings";
 import { useAuthStore } from '@/stores/auth-store';
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeft, FileUp, Pencil, Terminal, Layers, MessageSquare, Plus, ScanSearch, type LucideIcon } from "lucide-react";
+import { ChevronLeft, FileUp, MoreHorizontal, Pencil, Terminal, Layers, MessageSquare, Plus, ScanSearch, type LucideIcon } from "lucide-react";
 import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import { defineAstroCapability } from "@/features/assistant/surface-registry";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { StageIndexFields, StageSourceCard, type SourceForm } from "./stage-index-fields";
 import { EntitiesList } from "./entities-list";
@@ -380,9 +381,17 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
             {tab === "semantic" && <Button variant="outline" onClick={() => void askAstro(`Help me use ${pageTitle} in LakeSpace.`)}>
               <MessageSquare />Ask Astro
             </Button>}
-            {tab === "semantic" && !semanticViewId && <Button variant="outline" aria-expanded={importOpen} onClick={() => setImportOpen(true)}>
-              <FileUp />Import Ossie YAML
-            </Button>}
+            {/* Frame 14 draws Ask Astro and New view; importing is a menu action. */}
+            {tab === "semantic" && !semanticViewId && <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" aria-label="More actions" aria-expanded={importOpen || undefined}>
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setImportOpen(true)}><FileUp />Import Ossie YAML…</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>}
             {tab === "semantic" ? <Button aria-expanded={createOpen} onClick={() => setCreateOpen(true)}><Plus />New view</Button>
               : <Button aria-expanded={createOpen} onClick={() => setCreateOpen(true)}>
                 <Plus />{{ entities: "New entity", search: "New index", features: "New feature view" }[tab]}
