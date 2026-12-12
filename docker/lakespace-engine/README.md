@@ -125,8 +125,9 @@ docker compose -f docker/docker-compose-engine.yml \
   for the lake database (`LAKESPACE_ENGINE_CLUSTER_PARTITIONS`, default 16).
   Rerun the bootstrap and restart the gateway after changing it.
 - `--scale lakespace-executor=N` adds or removes executors. A new executor
-  registers with the scheduler and takes tasks of the next stages; nothing
-  restarts. Scale-down has no drain: what happens to a query whose executor
+  registers with the scheduler and its free slots take tasks from then on;
+  nothing restarts. Under light load it can stay idle until the other
+  executors' slots are taken (Ballista's default distribution). Scale-down has no drain: what happens to a query whose executor
   stops is not tested, so remove executors only when no query runs.
 - What runs on the cluster, what stays on the gateway, and the measured
   effect are in

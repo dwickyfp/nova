@@ -315,13 +315,15 @@ What `up` does:
 - Images: loads the four images for the machine's architecture from the
   newest successful [Release images](../../.github/workflows/images.yml) run
   on `main` (the workflow runs there and on demand), or from
-  `LAKESPACE_IMAGES_RUN=<run id>`, tagged with that run's commit. Each
+  `LAKESPACE_IMAGES_RUN=<run id>`, tagged with that run's commit, or from a
+  release, `LAKESPACE_VERSION=vX.Y.Z` (see [RELEASING.md](../../RELEASING.md)),
+  whose four images are pulled by their version tag. Each
   image is pulled from the GitHub Container Registry
-  (`ghcr.io/<owner>/lakespace-<image>:<commit>`, private packages), which
-  downloads only the layers the machine does not have yet; this needs one
-  `docker login ghcr.io` with a token that can read packages. Without it, or
-  for a run from before the registry push, the run's artifact (the whole
-  image) is downloaded instead. `up --build` builds them locally instead; the gateway is
+  (`ghcr.io/<owner>/lakespace-<image>:<commit>`; public packages, like the
+  repository, built without credentials), which downloads only the layers
+  the machine does not have yet. When the pull fails, or for a run from
+  before the registry push, the run's artifact (the whole image) is
+  downloaded instead. `up --build` builds them locally instead; the gateway is
   a release Rust build that needs several GiB of build cache, pruned after
   each image. It stops when free disk would drop under 10 GiB
   (`LAKESPACE_LOCAL_MIN_FREE_GIB`). When Docker has under 12 GiB of
