@@ -299,6 +299,8 @@ class Round:
             self.cleanup_role = role
             names = [str(r[0]).upper() for r in self.c.rows("SHOW ROLES")]
             assert role in names, names[:20]
+            like = [str(r[0]).upper() for r in self.c.rows(f"SHOW ROLES LIKE '{role.lower()}'")]
+            assert like == [role], like
         self.check("CREATE ROLE in SQL (documented)", sql_create_role)
 
         def denied_then_granted():
@@ -333,6 +335,43 @@ class Round:
                 self.c.sql("USE ROLE ACCOUNTADMIN")
             return role
         self.check("a role is denied, then reads exactly what it was granted", denied_then_granted)
+
+    def databases(self) -> None:
+        name = f"qa_drop_{self.schema}"
+
+        def lifecycle():
+            self.c.sql(f"CREATE DATABASE {name}")
+            self.c.sql(f"CREATE TABLE {name}.public.t (x INT)")
+            self.c.sql(f"INSERT INTO {name}.public.t VALUES (1)")
+            try:
+                self.c.sql(f"DROP DATABASE {name}", confirm=True)
+                raise AssertionError("DROP DATABASE (RESTRICT) dropped a database holding a table")
+            except SqlError as exc:
+                refused = exc.message
+            self.c.sql(f"DROP DATABASE {name} CASCADE", confirm=True)
+            names = [str(r[0]).lower() for r in self.c.rows("SHOW DATABASES")]
+            assert name not in names, names
+            # The name can be used again.
+            self.c.sql(f"CREATE DATABASE {name}")
+            self.c.sql(f"DROP DATABASE {name}", confirm=True)
+            return f"RESTRICT refused: {refused[:90]}"
+        self.check("CREATE, DROP DATABASE RESTRICT and CASCADE (documented)", lifecycle)
+
+        def lake_is_kept():
+            try:
+                self.c.sql("DROP DATABASE lake", confirm=True)
+            except SqlError as exc:
+                return exc.message[:90]
+            raise AssertionError("DROP DATABASE lake was accepted")
+        self.check("the lake database cannot be dropped", lake_is_kept)
+
+    def latency(self, reps: int) -> None:
+        def trivial():
+            times = [self.c.timed("SELECT 1")[0] for _ in range(reps + 1)][1:]
+            result = {"query": "select_1 (request path)", **summarize(times)}
+            self.bench.append(result)
+            return result
+        self.check("latency of SELECT 1 through the worksheet", trivial)
 
     def benchmark(self, reps: int, threads: int) -> None:
         queries = {
@@ -378,12 +417,25 @@ class Round:
         role = getattr(self, "cleanup_role", None)
         if role:
             def drop_role():
+                self.c.sql("USE ROLE ACCOUNTADMIN")
+                held = None
                 try:
-                    self.c.sql("USE ROLE ACCOUNTADMIN")
+                    try:
+                        self.c.sql(f"DROP ROLE {role}", confirm=True)
+                    except SqlError as exc:
+                        held = exc.message
+                    assert held and "granted" in held.lower(), f"a held role: {held}"
+                    self.c.sql(f"REVOKE ROLE {role} FROM USER admin")
                     self.c.sql(f"DROP ROLE {role}", confirm=True)
-                except SqlError:
+                except Exception:
+                    # Leave nothing behind, then report the failure.
+                    try:
+                        self.c.sql(f"REVOKE ROLE {role} FROM USER admin")
+                    except SqlError:
+                        pass
                     self.c.delete(f"/api/v1/access-control/roles/{role}")
                     raise
+                return f"held: {held[:80]}"
             self.check("DROP ROLE in SQL (documented)", drop_role)
         self.check("drop the round's schema",
                    lambda: self.c.sql(f"DROP SCHEMA {self.db}.{self.schema} CASCADE", confirm=True))
@@ -431,6 +483,8 @@ def main() -> int:
         r.correctness()
         r.changes()
         r.governance()
+        r.databases()
+        r.latency(max(args.reps, 30))
         r.benchmark(args.reps, args.threads)
     except Exception:
         traceback.print_exc()

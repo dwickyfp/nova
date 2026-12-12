@@ -871,13 +871,21 @@ async fn roles_and_database_grants_are_defined_in_sql() {
             .unwrap_err();
         assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
     }
-    for role in ["accountadmin", "securityadmin"] {
-        let e = store
-            .define_role(&drop(role), &admin_actor)
+    // accountadmin is the store's one built-in role (0068); the
+    // administrator names such as securityadmin are ordinary roles there,
+    // as in the app's role administration, and this store has none.
+    let e = store
+        .define_role(&drop("accountadmin"), &admin_actor)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    assert_eq!(
+        store
+            .define_role(&drop("securityadmin"), &admin_actor)
             .await
-            .unwrap_err();
-        assert_eq!(e.code, ErrorCode::PermissionDenied, "{role}: {e:?}");
-    }
+            .unwrap(),
+        RoleDefined::Missing
+    );
     let e = store
         .define_role(&drop(&held), &admin_actor)
         .await
